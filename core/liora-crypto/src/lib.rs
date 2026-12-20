@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 pub mod code;
+pub mod identity;
 pub mod qr;
 pub mod rng;
 pub mod transcript;

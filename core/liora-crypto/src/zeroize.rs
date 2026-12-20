@@ -22,9 +22,18 @@ pub fn zero_array<const N: usize>(a: &mut [u8; N]) {
 /// Use for offer secrets, QR secrets, PAKE keys/confirmations, ticket secrets,
 /// resume tokens, and identity seeds. [`expose`](SecretVec::expose) borrows the
 /// bytes for protocol composition; the memory is wiped when the value drops.
-#[derive(Debug, Zeroize)]
+#[derive(Zeroize)]
 #[zeroize(drop)]
 pub struct SecretVec(Vec<u8>);
+
+impl std::fmt::Debug for SecretVec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Redacted: secret bytes are never printed (doc 11 §1.2).
+        f.debug_struct("SecretVec")
+            .field("len", &self.0.len())
+            .finish_non_exhaustive()
+    }
+}
 
 impl SecretVec {
     /// Wrap owned bytes as a secret.
