@@ -1,0 +1,30 @@
+# Rust build output (core workspace and desktop workspace each have their own target/)
+core/target/
+desktop/target/
+**/*.rs.bk
+
+# Flutter / Dart (android/ is created by `flutter create` in Phase 3)
+android/.dart_tool/
+android/build/
+android/.flutter-plugins
+android/.flutter-plugins-dependencies
+android/.metadata
+android/android/local.properties
+android/android/app/debug/
+android/android/app/profile/
+android/android/app/release/
+*.jks
+*.keystore
+
+# Brand tooling (reproducible generators; node_modules never committed)
+brand/tools/node_modules/
+
+# Editors / OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Build outputs staged for signing (created by ci/ release jobs, never committed)
+dist/
+out/

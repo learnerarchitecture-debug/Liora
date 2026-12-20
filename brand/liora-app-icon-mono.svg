@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#0B1020" role="img" aria-labelledby="limTitle limDesc">
+  <title id="limTitle">Liora app icon — monochrome</title>
+  <desc id="limDesc">Single-colour rounded tile with cut-out Seal and Spark symbol for themed icons.</desc>
+  <mask id="limMask">
+    <rect width="512" height="512" fill="white"/>
+    <g transform="translate(41 41) scale(0.83984)">
+      <g fill="none" stroke="black" stroke-width="38" stroke-linecap="round">
+      <path d="M305.7 418.58A170 170 0 0 0 305.7 93.42"/>
+      <path d="M206.3 418.58A170 170 0 0 1 206.3 93.42"/>
+      </g>
+      <g transform="translate(256 256)"><path d="M0 -112 C20.16 -20.16 20.16 -20.16 112 0 C20.16 20.16 20.16 20.16 0 112 C-20.16 20.16 -20.16 20.16 -112 0 C-20.16 -20.16 -20.16 -20.16 0 -112Z" fill="black"/></g>
+    </g>
+  </mask>
+  <rect width="512" height="512" rx="114.69" fill="currentColor" mask="url(#limMask)"/>
+</svg>

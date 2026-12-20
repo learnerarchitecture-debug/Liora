@@ -1,0 +1,9 @@
+[package]
+name = "liora-platform"
+description = "Platform traits and OS implementations: KeyProtector, paths, power, capture guard, firewall, and notifications."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).

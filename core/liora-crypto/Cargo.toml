@@ -1,0 +1,45 @@
+[package]
+name = "liora-crypto"
+description = "TLS configuration, QR/SPAKE2 authentication, exporter binding, identity sign/verify, and zeroization."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[dependencies]
+# --- Composition primitives (doc 05 §4.1; doc 06 §5) — vetted RustCrypto stack ---
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+subtle = "2"
+base64ct = { version = "1", features = ["alloc"] }
+zeroize = { version = "1", features = ["derive"] }
+getrandom = "0.3"
+
+# --- Hybrid device identity (doc 05 §4; doc 06 §5.2; ADR-0005) ---
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+# FIPS 204 ML-DSA-65. GHSA-5x2r-hc65-25f9 / CVE-2026-24850 affects <= 0.1.0-rc.3
+# (repeated-hint-index malleability); patched >= 0.1.0-rc.4 — resolved 0.1.x is
+# pinned by Cargo.lock and recorded in the SBOM (doc 12 §5.3).
+ml-dsa = { version = "0.1", features = ["getrandom"] }
+
+# --- SPAKE2 RFC 9382 (doc 06 §5.1; doc 05 §6.3; ADR-0004) ---
+# pakery-spake2 = protocol state machines; pakery-crypto (p256+spake2 features)
+# provides the pre-built Spake2P256 suite with RFC 9382 §4 M/N constants
+# (P-256 compressed points -> 33-byte PAKE messages per doc 06 §4.3).
+pakery-spake2 = "0.6"
+pakery-crypto = { version = "0.6", features = ["p256", "spake2"] }
+pakery-core = "0.6"
+
+# --- Deferred to the TLS module (added when tls.rs lands, after cmake is verified) ---
+# rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "logging"] }
+# aws-lc-rs = "1"          # TLS 1.3, mandatory hybrid X25519MLKEM768 (doc 06 §3.1, ADR-0005)
+# rcgen = "0.13"           # fresh ephemeral self-signed certs in memory per offer/listener/session
+
+[dev-dependencies]
+# Deterministic scalars only for RFC 9382 test-vector validation (doc 06 §13 TV-02);
+# the crate gates these behind its own `test-utils` feature and they must never be
+# used in production code paths.
+pakery-spake2 = { version = "0.6", features = ["test-utils"] }

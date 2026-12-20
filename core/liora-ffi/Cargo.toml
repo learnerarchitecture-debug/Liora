@@ -1,0 +1,12 @@
+[package]
+name = "liora-ffi"
+description = "flutter_rust_bridge bindings exposing liora-core to the Android Flutter UI."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[dependencies]
+liora-core = { path = "../liora-core" }

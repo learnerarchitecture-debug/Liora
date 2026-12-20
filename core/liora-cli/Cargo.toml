@@ -1,0 +1,13 @@
+[package]
+name = "liora-cli"
+description = "Developer/ops proof harness for protocol test vectors and LAN/loopback send-receive; later the optional user CLI."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[dependencies]
+liora-core = { path = "../liora-core" }
+liora-proto = { path = "../liora-proto" }

@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+  "liora-core",
+  "liora-proto",
+  "liora-crypto",
+  "liora-transfer",
+  "liora-discovery",
+  "liora-radar",
+  "liora-storage",
+  "liora-platform",
+  "liora-ffi",
+  "liora-cli",
+  # NOTE: ../desktop is intentionally NOT a member: cargo requires workspace members
+  # to be hierarchically below the workspace root, and doc 04 §2 places desktop/ as a
+  # sibling of core/. desktop/ is its own workspace (see desktop/Cargo.toml).
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# Edition 2024 requires rustc >= 1.85; CI builds use the pinned stable toolchain (doc 12 section 2).
+rust-version = "1.85"
+authors = ["Ayush Gupta"]
+repository = "https://github.com/learnerarchitecture-debug/Liora"
+# NOTE: no workspace-level `description` — every crate carries its own specific
+# description, and cargo warns about unused workspace.package fields.
+# license is intentionally NOT set: the project license model is a pending product-owner
+# decision (doc 00 §11 item 3). Third-party notices (OFL fonts, MIT opentype.js) are separate.
+
+# Recorded per doc 12 §6.1. CI may extend via RUSTFLAGS.
+[profile.release]
+lto = true
+codegen-units = 1
+# panic = "abort" is intentionally NOT set: acceptance runs use `cargo test --release`
+# (doc 12 §5.3), which requires unwinding in the test harness.
+strip = false # private symbol files are retained for crash triage, never published (doc 12 §6.1)

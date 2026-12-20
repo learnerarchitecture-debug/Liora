@@ -1,0 +1,12 @@
+[toolchain]
+# Pinned per doc 12 §2: stable channel; exact versions are recorded in build logs/SBOM.
+channel = "stable"
+components = ["rustfmt", "clippy"]
+# Host target is implicit. Android targets are declared here so CI and developer machines
+# stay in sync; they are required by liora-ffi (Phase 3, doc 12 §3).
+targets = [
+  "x86_64-pc-windows-msvc",
+  "aarch64-linux-android",
+  "armv7-linux-androideabi",
+  "x86_64-linux-android",
+]

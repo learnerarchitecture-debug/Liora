@@ -1,0 +1,1718 @@
+<!doctype html>
+<html lang="en" data-motion="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Ayush Gupta">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Liora brand identity and motion board. Offline, self-contained, with bundled fonts and local SVG assets.">
+<title>Liora — Brand Identity &amp; Motion Board</title>
+<style>
+/* ========== 01 · Fonts (bundled, OFL, fully offline) ========== */
+@font-face{font-family:'Sora';src:url('fonts/Sora-Variable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:'Manrope';src:url('fonts/Manrope-Variable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('fonts/JetBrainsMono-Variable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+
+/* ========== 02 · Tokens ========== */
+:root{
+  --ink-950:#070A14;--ink-900:#0B1020;--ink-850:#0E1528;--ink-800:#121A2E;--ink-700:#1C2740;
+  --iris-600:#5646E5;--iris-500:#6E5BFF;--iris-400:#8B7CFF;--sky-400:#5B8CFF;
+  --ion-500:#14C9A3;--ion-400:#3DF5C5;--ion-300:#7BF9DA;
+  --solar:#FFB454;--rose:#FF5C7A;
+  --mist-050:#F7F8FC;--mist-100:#EEF1F8;--slate-500:#5B6478;--slate-300:#9AA4BE;--white:#fff;
+  --text:#F2F5FF;--muted:#9AA4BE;--faint:rgba(242,245,255,.58);
+  --line:rgba(255,255,255,.10);--line-strong:rgba(255,255,255,.17);
+  --beam:linear-gradient(135deg,#6E5BFF 0%,#5B8CFF 48%,#3DF5C5 100%);
+  --beam-soft:linear-gradient(135deg,rgba(110,91,255,.22),rgba(91,140,255,.12) 48%,rgba(61,245,197,.16));
+  --font-display:'Sora','Segoe UI Variable Display','Segoe UI',sans-serif;
+  --font-ui:'Manrope','Segoe UI Variable Text','Segoe UI',Roboto,sans-serif;
+  --font-mono:'JetBrains Mono','Cascadia Mono',Consolas,monospace;
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  --ease-inout:cubic-bezier(.65,0,.35,1);
+  --ease-beam:cubic-bezier(.22,.9,.24,1);
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  --r-sm:12px;--r-md:16px;--r-lg:24px;--r-xl:32px;
+  --maxw:1180px;
+}
+
+/* ========== 03 · Base ========== */
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:92px}
+body{margin:0;background:var(--ink-950);color:var(--text);font-family:var(--font-ui);font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
+img,svg{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer}
+h1,h2,h3,h4,p{margin:0}
+h1,h2,h3,.display{font-family:var(--font-display)}
+::selection{background:rgba(110,91,255,.45);color:#fff}
+:focus-visible{outline:2px solid var(--iris-400);outline-offset:3px;border-radius:6px}
+.container{width:min(100% - 40px,var(--maxw));margin-inline:auto}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.eyebrow{display:inline-flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--ion-300)}
+.eyebrow::before{content:"";width:22px;height:1px;background:currentColor;opacity:.7}
+.skip{position:absolute;left:-999px;top:10px;background:#fff;color:#0B1020;padding:10px 16px;border-radius:10px;z-index:99}
+.skip:focus{left:16px}
+section{position:relative;padding:96px 0}
+.sec-head{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:48px;align-items:end;margin-bottom:44px}
+.sec-head h2{font-size:clamp(30px,4vw,46px);line-height:1.08;letter-spacing:-.025em;font-weight:600;margin-top:14px}
+.sec-head p{color:var(--muted);font-size:15px;line-height:1.75;max-width:46ch;justify-self:end}
+.sec-num{font-family:var(--font-mono);font-size:12px;color:var(--slate-300);letter-spacing:.12em}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012));border:1px solid var(--line);border-radius:var(--r-lg);position:relative;overflow:hidden}
+.card-pad{padding:28px}
+.divider{height:1px;background:var(--line);border:0;margin:0}
+.tag{display:inline-flex;align-items:center;gap:7px;font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;color:var(--slate-300);background:rgba(255,255,255,.05);border:1px solid var(--line);padding:5px 10px;border-radius:999px}
+.tag .dot{width:6px;height:6px;border-radius:50%;background:var(--ion-400)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:12px 20px;border-radius:999px;border:1px solid var(--line-strong);background:rgba(255,255,255,.04);font-size:13px;font-weight:700;letter-spacing:.01em;transition:transform .18s var(--ease-out),background .18s,border-color .18s}
+.btn:hover{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.3)}
+.btn:active{transform:scale(.97)}
+.btn-primary{background:var(--beam);color:#070A14;border-color:transparent;box-shadow:0 8px 28px rgba(110,91,255,.28)}
+.btn-primary:hover{background:var(--beam);filter:brightness(1.08);border-color:transparent}
+.btn-sm{padding:8px 14px;font-size:12px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.link-arrow{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:var(--ion-300)}
+.link-arrow::after{content:"→";transition:transform .2s var(--ease-out)}
+.link-arrow:hover::after{transform:translateX(4px)}
+
+/* ========== 04 · Top navigation ========== */
+.topbar{position:fixed;inset:0 0 auto 0;z-index:50;height:72px;display:flex;align-items:center;background:rgba(7,10,20,.72);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid rgba(255,255,255,.07)}
+.topbar .container{display:flex;align-items:center;gap:28px}
+.brand-chip{display:flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:600;font-size:17px;letter-spacing:-.02em}
+.brand-chip img{width:30px;height:30px}
+.brand-chip small{font-family:var(--font-mono);font-size:10px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--slate-300);padding-left:10px;border-left:1px solid var(--line);margin-left:2px}
+.navlinks{display:flex;gap:2px;margin-left:auto}
+.navlinks a{font-size:13px;font-weight:600;color:var(--muted);padding:8px 13px;border-radius:999px;transition:color .2s,background .2s}
+.navlinks a:hover{color:var(--text);background:rgba(255,255,255,.06)}
+.motion-toggle{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-family:var(--font-mono);font-size:11px;color:var(--muted);white-space:nowrap;transition:border-color .2s,color .2s}
+.motion-toggle:hover{border-color:var(--line-strong);color:var(--text)}
+.motion-toggle i{width:7px;height:7px;border-radius:50%;background:var(--ion-400);box-shadow:0 0 10px var(--ion-400);font-style:normal}
+.motion-toggle[data-mode="reduced"] i{background:var(--solar);box-shadow:0 0 10px var(--solar)}
+
+/* ========== 05 · Hero + A1 Ignite ========== */
+.hero{min-height:100svh;display:flex;align-items:center;padding:132px 0 64px;overflow:hidden;background:
+  radial-gradient(60% 50% at 18% 12%,rgba(110,91,255,.22),transparent 70%),
+  radial-gradient(46% 44% at 86% 78%,rgba(61,245,197,.11),transparent 70%),
+  linear-gradient(180deg,#070A14 0%,#080C1A 62%,#070A14 100%)}
+.hero::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);background-size:84px 84px;mask-image:radial-gradient(70% 62% at 50% 42%,#000 20%,transparent 100%);-webkit-mask-image:radial-gradient(70% 62% at 50% 42%,#000 20%,transparent 100%);pointer-events:none}
+.hero .container{position:relative;z-index:1}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:40px 56px;align-items:center}
+.hero-copy .eyebrow{margin-bottom:22px}
+.hero h1{font-size:clamp(38px,5.2vw,70px);line-height:1.02;letter-spacing:-.035em;font-weight:600}
+.hero h1 em{font-style:normal;background:var(--beam);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero-copy p.lede{margin-top:22px;color:#B7C0D6;font-size:17px;line-height:1.75;max-width:44ch}
+.hero-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.hero-meta{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:34px;font-size:12px;color:var(--slate-300)}
+.hero-meta span{display:inline-flex;align-items:center;gap:8px}
+.hero-meta b{color:var(--text);font-weight:600}
+.hero-stage{position:relative;padding:24px 20px 20px;border-radius:var(--r-xl);border:1px solid var(--line);background:radial-gradient(120% 100% at 20% 0%,rgba(110,91,255,.16),transparent 55%),linear-gradient(180deg,rgba(18,26,46,.72),rgba(9,13,26,.86));box-shadow:0 40px 90px rgba(0,0,0,.45)}
+.hero-stage-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;padding:0 6px}
+.stage-label{font-family:var(--font-mono);font-size:11px;letter-spacing:.1em;color:var(--slate-300);text-transform:uppercase}
+.hero-lockup{width:100%;height:auto;overflow:visible}
+.hero-tagline{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-top:10px;padding:16px 8px 4px;border-top:1px solid var(--line);opacity:0}
+.hero-tagline strong{font-family:var(--font-display);font-weight:600;font-size:clamp(18px,2vw,24px);letter-spacing:-.02em}
+.hero-tagline span{font-size:12px;color:var(--slate-300);text-align:right}
+.hero-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;margin-top:56px;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;background:var(--line)}
+.hero-strip div{background:#0A0F1D;padding:18px 20px}
+.hero-strip dt{font-family:var(--font-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--slate-300)}
+.hero-strip dd{margin:6px 0 0;font-family:var(--font-display);font-weight:600;font-size:16px;letter-spacing:-.01em}
+.ignite-play .ig-tile{animation:igTile 120ms linear both}
+.ignite-play .ig-arc{stroke-dasharray:1;stroke-dashoffset:1;animation:igArc 520ms var(--ease-out) both}
+.ignite-play .ig-arc-l{animation-delay:120ms}
+.ignite-play .ig-arc-r{animation-delay:180ms}
+.ignite-play .ig-spark{transform-origin:0 0;animation:igSpark 260ms var(--spring) 600ms both}
+.ignite-play .ig-letter{animation:igLetter 220ms var(--ease-out) both;animation-delay:calc(540ms + var(--i) * 24ms)}
+.ignite-play .ig-wspark{transform-origin:0 0;animation:igWspark 220ms var(--spring) 660ms both}
+.ignite-play .hero-tagline{animation:igTag 240ms var(--ease-out) 620ms both}
+.ig-wspark{opacity:0}
+.ig-letter{opacity:0}
+.ig-spark{opacity:0}
+@keyframes igTile{from{opacity:0}to{opacity:1}}
+@keyframes igArc{to{stroke-dashoffset:0}}
+@keyframes igSpark{0%{opacity:0;transform:scale(.4) rotate(-45deg)}40%{opacity:1}100%{opacity:1;transform:scale(1) rotate(0deg)}}
+@keyframes igLetter{from{opacity:0;transform:translateY(34px)}to{opacity:1;transform:translateY(0)}}
+@keyframes igWspark{0%{opacity:0;transform:scale(.2) rotate(-60deg)}55%{opacity:1}100%{opacity:1;transform:scale(1) rotate(0deg)}}
+@keyframes igTag{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+/* ========== 06 · Story ========== */
+.band{background:linear-gradient(180deg,#070A14,#090D1B 50%,#070A14)}
+.story-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.story-card{padding:28px;min-height:250px;display:flex;flex-direction:column}
+.story-card .num{font-family:var(--font-mono);font-size:11px;color:var(--ion-300);letter-spacing:.12em;margin-bottom:26px}
+.story-card h3{font-size:21px;line-height:1.25;letter-spacing:-.015em;margin-bottom:12px;font-weight:600}
+.story-card p{color:var(--muted);font-size:14px;line-height:1.75}
+.story-card p b{color:var(--text);font-weight:600}
+.story-card .foot{margin-top:auto;padding-top:20px;font-family:var(--font-mono);font-size:11px;color:var(--slate-300)}
+.story-card.accent{background:radial-gradient(110% 100% at 100% 0%,rgba(110,91,255,.32),transparent 55%),radial-gradient(90% 90% at 0% 100%,rgba(61,245,197,.16),transparent 60%),#10162A;border-color:rgba(139,124,255,.35)}
+.story-card.accent h3{font-family:var(--font-display);font-size:30px;letter-spacing:-.025em}
+.name-pron{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:18px;color:var(--slate-300);font-size:13px}
+.name-pron .ipa{font-family:var(--font-mono);color:var(--ion-300);font-size:12px;border:1px solid rgba(61,245,197,.25);border-radius:999px;padding:4px 10px;background:rgba(61,245,197,.06)}
+
+/* ========== 07 · Logo system ========== */
+.logo-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px}
+.span-3{grid-column:span 3}.span-4{grid-column:span 4}.span-5{grid-column:span 5}.span-6{grid-column:span 6}.span-7{grid-column:span 7}.span-8{grid-column:span 8}.span-12{grid-column:span 12}
+.logo-tile{display:flex;flex-direction:column;min-height:240px}
+.logo-tile .stage{flex:1;display:flex;align-items:center;justify-content:center;padding:30px 26px;min-height:190px}
+.logo-tile .stage img{max-height:150px;width:auto}
+.logo-tile .stage.wide img{max-height:none;width:min(100%,430px)}
+.logo-tile .cap{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.logo-tile .cap code{font-family:var(--font-mono);font-size:11px;color:var(--ion-300)}
+.logo-tile.on-light{background:#F4F6FC;border-color:rgba(255,255,255,.2)}
+.logo-tile.on-light .cap{border-top-color:rgba(11,16,32,.1);color:#4A5468}
+.logo-tile.on-light .cap code{color:#3E31B8}
+.logo-tile.on-ink .stage{background:radial-gradient(70% 80% at 50% 45%,rgba(110,91,255,.2),transparent 70%)}
+.logo-tile .stage.app img{max-height:none;width:148px;border-radius:0}
+.logo-tile .stage.mono-light{background:#F4F6FC;color:#0B1020}
+.logo-tile .stage.mono-light img{filter:invert(0);max-height:104px}
+.construct-card{padding:26px;display:flex;flex-direction:column;gap:18px}
+.construct-card h3,.donts-card h3{font-family:var(--font-display);font-size:20px;letter-spacing:-.015em;font-weight:600}
+.construct-card p,.donts-card p{font-size:13px;color:var(--muted);line-height:1.7}
+.construct-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:center}
+.construct-svg{width:100%;height:auto;background:
+  linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:32px 32px;border-radius:16px;border:1px solid var(--line)}
+.spec-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.spec-list li{display:flex;justify-content:space-between;gap:14px;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,.09);font-size:12px;color:var(--muted)}
+.spec-list li:last-child{border-bottom:0}
+.spec-list b{font-family:var(--font-mono);font-weight:500;color:var(--text);font-size:11px;white-space:nowrap}
+.donts-card{padding:26px;display:flex;flex-direction:column;gap:16px}
+.donts-list{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;margin:0;padding:0;list-style:none}
+.donts-list li{display:flex;gap:10px;font-size:13px;line-height:1.55;color:#C6CEDF}
+.donts-list li::before{content:"×";flex:0 0 20px;height:20px;border-radius:50%;background:rgba(255,92,122,.14);color:var(--rose);display:grid;place-items:center;font-weight:700;font-size:13px;margin-top:1px}
+
+/* ========== 08 · Color ========== */
+.swatch-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+.swatch{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:rgba(255,255,255,.025)}
+.swatch .chip{height:96px;position:relative}
+.swatch .chip span{position:absolute;left:12px;bottom:10px;font-family:var(--font-mono);font-size:10px;padding:3px 7px;border-radius:999px;background:rgba(7,10,20,.55);color:#fff;backdrop-filter:blur(6px)}
+.swatch .meta{padding:12px 14px 14px}
+.swatch .meta b{display:block;font-size:13px;font-weight:700}
+.swatch .meta code{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.grad-row{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:18px}
+.grad-card{border:1px solid var(--line);border-radius:22px;overflow:hidden;background:rgba(255,255,255,.025)}
+.grad-card .g{height:146px;position:relative}
+.grad-card .g.beam{background:linear-gradient(135deg,#6E5BFF 0%,#5B8CFF 48%,#3DF5C5 100%)}
+.grad-card .g.spark{background:linear-gradient(135deg,#FFFFFF 0%,#E8FFF9 52%,#7BF9DA 100%)}
+.grad-card .g.halo{background:radial-gradient(70% 100% at 20% 14%,rgba(110,91,255,.95),rgba(110,91,255,.16) 58%,rgba(110,91,255,0) 100%),#0B1020}
+.grad-card .g.beam::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.3) 50%,transparent 70%);transform:translateX(-100%);animation:shimmer 3.6s var(--ease-inout) infinite}
+@keyframes shimmer{0%,55%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+.grad-card .gm{padding:16px 18px 18px}
+.gm-top{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:6px}
+.grad-card h4{font-size:14px;font-weight:700}
+.grad-card p{font-size:12px;color:var(--muted);line-height:1.6}
+.grad-card code{font-family:var(--font-mono);font-size:10px;color:var(--ion-300);white-space:nowrap;flex:0 0 auto}
+.semantic-row{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}
+.sem-card{border-radius:22px;border:1px solid var(--line);padding:24px;display:flex;flex-direction:column;gap:16px}
+.sem-card.dark{background:#0B1020;color:#F2F5FF}
+.sem-card.light{background:#F4F6FC;color:#0B1020;border-color:rgba(255,255,255,.2)}
+.sem-card h4{font-family:var(--font-mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;opacity:.7}
+.sem-ui{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sem-box{border-radius:14px;padding:14px;border:1px solid rgba(128,128,160,.25);font-size:12px;line-height:1.5}
+.sem-card.dark .sem-box{background:#121A2E}
+.sem-card.light .sem-box{background:#fff;box-shadow:0 4px 14px rgba(11,16,32,.06)}
+.sem-box b{display:block;font-size:13px;margin-bottom:3px}
+.sem-box small{opacity:.68}
+.sem-btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.sem-btn{border-radius:999px;padding:8px 15px;font-size:12px;font-weight:700}
+.sem-card.dark .sem-btn.pri{background:var(--beam);color:#070A14}
+.sem-card.light .sem-btn.pri{background:var(--iris-600);color:#fff}
+.sem-btn.ghost{border:1px solid currentColor;opacity:.75}
+.ratio-wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:28px;align-items:center;margin-top:18px}
+.ratio-bar{display:flex;height:44px;border-radius:14px;overflow:hidden;border:1px solid var(--line)}
+.ratio-bar div{display:grid;place-items:center;font-family:var(--font-mono);font-size:11px;color:#070A14;font-weight:700}
+.ratio-bar .r1{flex:6;background:#EEF1F8}.ratio-bar .r2{flex:3;background:#5B8CFF}.ratio-bar .r3{flex:1;background:linear-gradient(135deg,#6E5BFF,#3DF5C5)}
+.ratio-legend{display:flex;gap:20px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.ratio-legend b{color:var(--text)}
+.color-notes{font-size:13px;color:var(--muted);line-height:1.8}
+.color-notes strong{color:var(--text)}
+.notes{display:grid;gap:8px;padding:0;margin:22px 0 0;list-style:none}
+.notes li{position:relative;padding-left:20px;font-size:13px;color:var(--muted);line-height:1.65}
+.notes li::before{content:"";position:absolute;left:2px;top:8px;width:6px;height:6px;border-radius:50%;background:var(--ion-400)}
+.notes li b{color:var(--text);font-weight:600}
+
+/* ========== 09 · Typography ========== */
+.type-grid{display:grid;grid-template-columns:1.15fr .95fr .9fr;gap:18px}
+.type-card{padding:26px;display:flex;flex-direction:column;min-height:300px}
+.type-card .meta{display:flex;justify-content:space-between;gap:10px;align-items:center;font-family:var(--font-mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--slate-300);margin-bottom:26px}
+.type-card .specimen{flex:1;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.type-card .big-display{font-family:var(--font-display);font-weight:600;font-size:clamp(34px,3.8vw,52px);line-height:1.02;letter-spacing:-.035em}
+.type-card .big-display em{font-style:normal;background:var(--beam);-webkit-background-clip:text;background-clip:text;color:transparent}
+.type-card .ui-spec{font-size:22px;font-weight:700;letter-spacing:-.01em;line-height:1.25}
+.type-card .ui-spec + p{color:var(--muted);font-size:14px;line-height:1.7}
+.type-card .mono-spec{font-family:var(--font-mono);font-size:34px;font-weight:700;letter-spacing:.14em;color:var(--ion-300);line-height:1.1}
+.type-card .mono-sub{font-family:var(--font-mono);font-size:12px;color:var(--muted);line-height:1.8}
+.type-card .foot{margin-top:22px;padding-top:14px;border-top:1px solid var(--line);font-size:11px;color:var(--slate-300);display:flex;justify-content:space-between;gap:10px}
+.type-scale{margin-top:18px;padding:8px 24px;display:grid;grid-template-columns:1fr;gap:0}
+.type-row{display:grid;grid-template-columns:168px 1fr 220px;gap:20px;align-items:baseline;padding:16px 0;border-bottom:1px solid var(--line)}
+.type-row:last-child{border-bottom:0}
+.type-row .tl{font-family:var(--font-mono);font-size:11px;color:var(--ion-300)}
+.type-row .ts{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.type-row .tm{font-family:var(--font-mono);font-size:11px;color:var(--slate-300);text-align:right}
+.ts.display{font-family:var(--font-display);font-weight:700;font-size:40px;line-height:1.1;letter-spacing:-.03em}
+.ts.h1{font-family:var(--font-display);font-weight:600;font-size:32px;line-height:1.2;letter-spacing:-.025em}
+.ts.h2{font-family:var(--font-display);font-weight:600;font-size:24px;line-height:1.3;letter-spacing:-.015em}
+.ts.h3{font-size:20px;font-weight:600;line-height:1.4}.ts.bodyL{font-size:16px;line-height:1.5}.ts.label{font-size:13px;font-weight:700;letter-spacing:.01em}.ts.code{font-family:var(--font-mono);font-weight:700;font-size:32px;letter-spacing:.14em;color:var(--ion-300)}
+
+/* ========== 10 · Motion tokens + lab ========== */
+.tokens-row{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:18px}
+.tok-card{padding:18px;border-radius:18px;border:1px solid var(--line);background:rgba(255,255,255,.028)}
+.tok-card .tn{font-family:var(--font-mono);font-size:11px;color:var(--slate-300);text-transform:uppercase;letter-spacing:.1em}
+.tok-card .tv{font-family:var(--font-display);font-size:21px;font-weight:600;letter-spacing:-.02em;margin:8px 0 3px}
+.tok-card .td{font-size:11px;color:var(--muted)}
+.ease-row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:34px}
+.ease-pill{display:inline-flex;gap:8px;align-items:center;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.025);font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.ease-pill b{color:var(--text);font-weight:500}
+.lab-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px}
+.lab-card{padding:24px;display:flex;flex-direction:column;gap:18px}
+.lab-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.lab-head .code{font-family:var(--font-mono);font-size:10px;letter-spacing:.1em;color:var(--ion-300);border:1px solid rgba(61,245,197,.25);background:rgba(61,245,197,.06);padding:3px 8px;border-radius:999px}
+.lab-head h3{font-family:var(--font-display);font-size:21px;font-weight:600;letter-spacing:-.02em;margin-top:8px}
+.lab-head p{font-size:12px;color:var(--muted);line-height:1.6;margin-top:5px;max-width:52ch}
+.lab-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:auto;padding-top:4px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:rgba(0,0,0,.22)}
+.seg button{border:0;background:transparent;border-radius:999px;padding:6px 11px;font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:rgba(255,255,255,.12);color:var(--text)}
+.lab-status{font-size:12px;color:var(--muted);font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+
+/* A2 Seal */
+.seal-stage{display:flex;flex-direction:column;align-items:center;gap:18px;padding:8px 0 4px}
+.seal-wrap{position:relative;width:270px;height:270px;display:grid;place-items:center}
+.seal-ring{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.seal-ring circle{fill:none;stroke-width:6}
+.seal-ring .track{stroke:rgba(255,255,255,.09)}
+.seal-ring .prog{stroke:var(--ion-400);stroke-linecap:round;stroke-dasharray:785.4;stroke-dashoffset:0;transition:stroke .3s linear}
+.seal-card{width:168px;height:168px;border-radius:24px;background:#fff;padding:14px;box-shadow:0 18px 44px rgba(0,0,0,.42);position:relative;transition:filter .26s var(--ease-out),opacity .26s var(--ease-out),transform .26s var(--ease-out);z-index:1}
+.seal-card svg{width:100%;height:100%;display:block}
+.seal-badge{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:48px;height:48px;border-radius:50%;background:#0B1020;border:1px solid rgba(255,255,255,.16);display:grid;place-items:center;box-shadow:0 8px 22px rgba(0,0,0,.45);z-index:2}
+.seal-badge img{width:30px;height:30px;transform-origin:center}
+.seal-badge.pulse img{animation:sealPulse 520ms var(--ease-out)}
+@keyframes sealPulse{0%{transform:scale(1)}40%{transform:scale(1.22)}100%{transform:scale(1)}}
+.seal-stamp{position:absolute;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-11deg) scale(.86);border:2px solid var(--rose);color:#FFD7DF;background:rgba(40,10,20,.82);font-family:var(--font-mono);font-size:13px;letter-spacing:.16em;text-transform:uppercase;padding:7px 13px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .26s var(--ease-out),transform .26s var(--spring);white-space:nowrap}
+.seal-wrap.is-expired .seal-card{filter:blur(8px) saturate(0);opacity:.5;transform:scale(.97)}
+.seal-wrap.is-expired .seal-stamp{opacity:1;transform:translate(-50%,-50%) rotate(-11deg) scale(1)}
+.seal-time{font-family:var(--font-mono);font-size:30px;font-weight:700;line-height:1;letter-spacing:.02em;color:var(--ion-300);font-variant-numeric:tabular-nums}
+.seal-time.warn{color:var(--solar)}.seal-time.danger{color:var(--rose)}
+.seal-meta{display:flex;gap:14px;align-items:center;font-size:11px;color:var(--slate-300);font-family:var(--font-mono)}
+.seal-meta .state{color:var(--text)}
+.seal-code{font-family:var(--font-mono);font-size:15px;letter-spacing:.2em;color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:10px;padding:7px 13px}
+
+/* A4 Beam + A5 Deliver */
+.beam-stage{position:relative;border-radius:20px;border:1px solid var(--line);background:radial-gradient(90% 90% at 15% 0%,rgba(110,91,255,.13),transparent 60%),#0A0F1D;padding:20px;overflow:hidden;min-height:268px;display:flex;flex-direction:column;gap:16px}
+.beam-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.beam-file{display:flex;gap:12px;align-items:center;min-width:0}
+.file-ico{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,rgba(110,91,255,.35),rgba(61,245,197,.2));border:1px solid rgba(255,255,255,.14);display:grid;place-items:center;font-family:var(--font-mono);font-size:9px;font-weight:700;letter-spacing:.06em;color:#E8ECFF;flex:0 0 38px}
+.beam-file b{display:block;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:270px}
+.beam-file small{font-size:11px;color:var(--muted)}
+.beam-pct{font-family:var(--font-display);font-weight:600;font-size:34px;letter-spacing:-.03em;line-height:1;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.beam-pct small{font-size:13px;color:var(--muted);font-weight:500;margin-left:3px}
+.beam-stats{display:flex;justify-content:space-between;gap:12px;font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.beam-track{position:relative;height:6px;border-radius:999px;background:rgba(255,255,255,.09);margin:4px 0}
+.beam-fill{position:absolute;inset:0 auto 0 0;width:0%;border-radius:999px;background:linear-gradient(90deg,#6E5BFF,#5B8CFF 55%,#3DF5C5);overflow:hidden}
+.beam-fill::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.55) 50%,transparent 80%);transform:translateX(-100%);animation:shimmer 1.6s linear infinite}
+.beam-particles{position:absolute;left:0;right:0;top:50%;height:34px;transform:translateY(-50%);pointer-events:none;overflow:hidden}
+.beam-particle{position:absolute;top:50%;left:0;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:radial-gradient(circle,#fff 0%,#7BF9DA 45%,rgba(91,140,255,0) 75%);box-shadow:0 0 12px rgba(61,245,197,.8);opacity:0;will-change:transform,opacity}
+.beam-paths{display:grid;gap:8px}
+.file-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 11px;border-radius:11px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06);font-size:12px;color:#C9D1E3;opacity:0;transform:translateY(6px);transition:opacity .16s var(--ease-out),transform .16s var(--ease-out)}
+.file-row.in{opacity:1;transform:none}
+.file-row .cat{font-family:var(--font-mono);font-size:10px;color:var(--ion-300);white-space:nowrap}
+.file-row .dest{color:var(--muted);font-size:11px}
+.beam-done{display:none;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:12px;background:rgba(61,245,197,.08);border:1px solid rgba(61,245,197,.25);font-size:12px;color:#CFFBF0}
+.beam-done.show{display:flex}
+.beam-done span{display:inline-flex;align-items:center;gap:7px}
+.beam-done .ok{width:17px;height:17px;border-radius:50%;background:var(--ion-400);color:#06251F;display:grid;place-items:center;font-size:11px;font-weight:800}
+.deliver-zone{position:absolute;inset:0;z-index:5;background:rgba(8,12,24,.93);backdrop-filter:blur(10px);display:grid;place-items:center;opacity:0;visibility:hidden;transition:opacity .22s var(--ease-out),visibility .22s;padding:22px}
+.deliver-zone.show{opacity:1;visibility:visible}
+.deliver-inner{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+.dv-spark-wrap{position:relative;width:132px;height:132px;display:grid;place-items:center;margin-bottom:4px}
+.dv-spark-wrap img{width:92px;height:92px;position:relative;z-index:2;opacity:0}
+.dv-ring{position:absolute;left:50%;top:50%;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;border:2px solid rgba(61,245,197,.75);opacity:0;z-index:1}
+.deliver-zone.live .dv-spark-wrap img{animation:dvSpark 720ms var(--ease-out) both}
+.deliver-zone.live .dv-ring{animation:dvRing 720ms var(--ease-out) both}
+.deliver-zone.live .dv-ring.r2{animation-delay:80ms}
+.deliver-zone.live .dv-title{animation:dvRise 360ms var(--ease-out) 180ms both}
+.deliver-zone.live .dv-sub{animation:dvRise 360ms var(--ease-out) 260ms both}
+@keyframes dvSpark{0%{opacity:0;transform:scale(.6)}38%{opacity:1;transform:scale(1.25)}62%{transform:scale(.97)}100%{opacity:1;transform:scale(1)}}
+@keyframes dvRing{0%{opacity:.75;transform:scale(.72)}100%{opacity:0;transform:scale(1.6)}}
+@keyframes dvRise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.dv-title{font-family:var(--font-display);font-weight:600;font-size:26px;letter-spacing:-.02em;opacity:0}
+.dv-sub{font-size:12px;color:var(--muted);opacity:0;max-width:36ch;line-height:1.6}
+.deliver-inner .btn{margin-top:8px}
+.dv-check{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:10px;color:var(--ion-300);letter-spacing:.06em;text-transform:uppercase}
+
+/* A6 Sweep */
+.radar-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.92fr);gap:22px;align-items:center}
+.radar-stage{position:relative;width:100%;aspect-ratio:1;max-width:370px;margin-inline:auto;border-radius:50%;background:radial-gradient(circle at 50% 50%,rgba(110,91,255,.14),rgba(11,16,32,.6) 62%,#080C18 100%);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 0 60px rgba(0,0,0,.55)}
+.radar-grid{position:absolute;inset:0;width:100%;height:100%}
+.radar-sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from var(--ang,0deg),transparent 0deg 298deg,rgba(61,245,197,.05) 308deg,rgba(61,245,197,.28) 344deg,rgba(123,249,218,.8) 359deg,transparent 360deg);-webkit-mask-image:radial-gradient(circle,transparent 0 12%,#000 18% 98%,transparent 100%);mask-image:radial-gradient(circle,transparent 0 12%,#000 18% 98%,transparent 100%);opacity:0;transition:opacity .25s;pointer-events:none}
+.radar-stage.is-scanning .radar-sweep{opacity:1}
+.radar-center{position:absolute;left:50%;top:50%;width:38px;height:38px;transform:translate(-50%,-50%);z-index:3;filter:drop-shadow(0 0 14px rgba(110,91,255,.65))}
+.radar-node{position:absolute;transform:translate(-50%,-50%) scale(.6);opacity:0;z-index:4;transition:opacity .22s var(--ease-out),transform .26s var(--spring);display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none}
+.radar-node.visible{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.radar-node .dot{width:12px;height:12px;border-radius:50%}
+.radar-node.liora .dot{background:var(--ion-400);box-shadow:0 0 0 4px rgba(61,245,197,.16),0 0 16px rgba(61,245,197,.8)}
+.radar-node.other .dot{width:9px;height:9px;background:#7C89A6;box-shadow:0 0 0 3px rgba(154,164,190,.12)}
+.radar-node.gateway .dot{width:11px;height:11px;border-radius:2px;transform:rotate(45deg);background:var(--solar);box-shadow:0 0 14px rgba(255,180,84,.55)}
+.radar-node .lbl{font-family:var(--font-mono);font-size:9px;line-height:1.2;color:#DDE4F5;background:rgba(7,10,20,.72);border:1px solid rgba(255,255,255,.1);border-radius:6px;padding:2px 5px;white-space:nowrap}
+.radar-node.other .lbl{color:var(--slate-300);font-size:8px}
+.radar-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.radar-summary{display:flex;gap:8px;flex-wrap:wrap}
+.radar-summary .tag .dot.ion{background:var(--ion-400)}.radar-summary .tag .dot.sl{background:#7C89A6}.radar-summary .tag .dot.gw{background:var(--solar);border-radius:2px}
+.radar-progress{height:5px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.radar-progress i{display:block;height:100%;width:0%;border-radius:999px;background:var(--beam);transition:width .12s linear}
+.radar-log{display:grid;gap:6px;min-height:162px;align-content:start}
+.radar-empty{display:grid;place-items:center;text-align:center;min-height:160px;padding:16px;border:1px dashed rgba(255,255,255,.12);border-radius:12px;font-size:12px;color:var(--slate-300);line-height:1.6}
+.radar-empty[hidden]{display:none}
+.radar-log-row{display:grid;grid-template-columns:14px 1fr auto;gap:9px;align-items:center;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.055);font-size:11px;opacity:0;transform:translateY(4px);transition:opacity .2s var(--ease-out),transform .2s var(--ease-out)}
+.radar-log-row.visible{opacity:1;transform:none}
+.radar-log-row i{width:8px;height:8px;border-radius:50%;background:#7C89A6}
+.radar-log-row.liora i{background:var(--ion-400);box-shadow:0 0 8px rgba(61,245,197,.6)}
+.radar-log-row.gateway i{background:var(--solar);border-radius:2px;transform:rotate(45deg)}
+.radar-log-row b{font-weight:600;color:#DCE3F3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.radar-log-row span{font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+.radar-note{font-size:11px;color:var(--slate-300);line-height:1.6}
+.mini-grid{display:grid;grid-template-columns:1fr;gap:18px}
+.mini-card{padding:20px 22px;display:flex;gap:18px;align-items:center}
+.mini-visual{flex:0 0 104px;width:104px;height:104px;border-radius:16px;border:1px solid var(--line);background:#0A0F1D;position:relative;overflow:hidden;display:grid;place-items:center}
+.mini-card h4{font-family:var(--font-display);font-size:17px;font-weight:600;letter-spacing:-.015em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mini-card .mc-code{font-family:var(--font-mono);font-size:9px;color:var(--ion-300);border:1px solid rgba(61,245,197,.25);border-radius:999px;padding:2px 6px;letter-spacing:.06em}
+.mini-card p{font-size:12px;color:var(--muted);line-height:1.6;margin-top:5px}
+.mini-card .mc-act{margin-top:9px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mini-card .mc-status{font-family:var(--font-mono);font-size:10px;color:var(--ion-300)}
+/* A3 scan mini */
+.a3-frame{position:absolute;inset:20px;border-radius:7px;border:1px solid rgba(255,255,255,.14);display:grid;place-items:center}
+.a3-frame::before,.a3-frame::after{content:"";position:absolute;width:15px;height:15px;border:2px solid var(--ion-400);transition:transform .12s var(--ease-out)}
+.a3-frame::before{left:-2px;top:-2px;border-right:0;border-bottom:0;border-radius:4px 0 0 0}
+.a3-frame::after{right:-2px;bottom:-2px;border-left:0;border-top:0;border-radius:0 0 4px 0}
+.a3-qr{width:42px;height:42px;display:grid;grid-template-columns:repeat(5,1fr);gap:2px}
+.a3-qr i{background:rgba(255,255,255,.8);border-radius:1px}
+.a3-qr i:nth-child(3n),.a3-qr i:nth-child(7n+2),.a3-qr i:nth-child(4n+4){background:transparent}
+.a3-line{position:absolute;left:8%;right:8%;height:2px;top:20%;border-radius:2px;background:linear-gradient(90deg,transparent,var(--ion-400),transparent);box-shadow:0 0 12px rgba(61,245,197,.9);opacity:0}
+.mini-visual.a3.scanning .a3-frame{animation:a3Breathe 2.4s ease-in-out infinite}
+.mini-visual.a3.scanning .a3-line{opacity:1;animation:a3Line 1.6s var(--ease-beam) infinite}
+.mini-visual.a3.decoded .a3-frame::before{transform:translate(5px,5px)}
+.mini-visual.a3.decoded .a3-frame::after{transform:translate(-5px,-5px)}
+.mini-visual.a3.decoded .a3-qr i{background:var(--ion-400)}
+.mini-visual.a3.invalid{animation:a3Shake .18s linear}
+@keyframes a3Breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.015)}}
+@keyframes a3Line{0%{top:16%}50%{top:78%}100%{top:16%}}
+@keyframes a3Shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+/* A7 drift mini */
+.mini-visual.a7{background:radial-gradient(60% 60% at 50% 50%,rgba(110,91,255,.4),transparent 70%),#0A0F1D}
+.a7-halo{width:64px;height:64px;border-radius:50%;background:radial-gradient(circle,rgba(123,249,218,.55),rgba(110,91,255,.35) 42%,transparent 72%);filter:blur(6px);animation:a7Drift 12s ease-in-out infinite alternate}
+@keyframes a7Drift{0%{transform:translate(-9px,-5px) scale(.94);opacity:.7}50%{transform:translate(8px,7px) scale(1.06);opacity:1}100%{transform:translate(-4px,9px) scale(1);opacity:.85}}
+/* A8 shield mini */
+.mini-visual.a8{background:radial-gradient(80% 80% at 50% 30%,rgba(61,245,197,.14),transparent 70%),#0A0F1D}
+.a8-shield{width:46px;height:46px;color:var(--ion-300);position:relative;z-index:1}
+.mini-visual.a8::after{content:"";position:absolute;inset:-40%;background:linear-gradient(115deg,transparent 42%,rgba(255,255,255,.12) 50%,transparent 58%);animation:a8Sweep 3.2s linear infinite}
+@keyframes a8Sweep{from{transform:translateX(-45%)}to{transform:translateX(45%)}}
+.rules-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:18px}
+.rule{padding:16px 16px 18px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.025);font-size:12px;line-height:1.6;color:var(--muted)}
+.rule b{display:block;font-family:var(--font-mono);font-size:10px;letter-spacing:.1em;color:var(--ion-300);margin-bottom:7px}
+
+/* ========== 11 · Assets ========== */
+.asset-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.asset{display:flex;flex-direction:column;gap:14px;padding:18px;border-radius:18px;border:1px solid var(--line);background:rgba(255,255,255,.028);transition:transform .2s var(--ease-out),border-color .2s,background .2s}
+.asset:hover{transform:translateY(-3px);border-color:rgba(139,124,255,.45);background:rgba(255,255,255,.05)}
+.asset .preview{height:104px;border-radius:12px;background:#0A0F1D;border:1px solid rgba(255,255,255,.07);display:grid;place-items:center;overflow:hidden;padding:12px}
+.asset .preview.light{background:#F4F6FC}
+.asset .preview img{max-height:78px;width:auto;max-width:88%}
+.asset .preview.wide img{max-height:none;width:86%}
+.asset .a-meta{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.asset b{font-size:13px;font-weight:700}
+.asset code{font-family:var(--font-mono);font-size:10px;color:var(--ion-300);display:block;margin-top:3px}
+.asset p{font-size:11px;color:var(--muted);line-height:1.55;margin-top:6px}
+.asset .a-arrow{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;color:var(--muted);flex:0 0 28px;font-size:12px}
+.asset:hover .a-arrow{color:var(--ion-300);border-color:rgba(61,245,197,.35)}
+.asset-foot{display:grid;grid-template-columns:1.1fr .9fr;gap:18px;margin-top:18px}
+.asset-foot>*{min-width:0}
+.asset-note{padding:24px;border-radius:20px;border:1px solid var(--line);background:rgba(255,255,255,.025);min-width:0}
+.asset-note h3{font-family:var(--font-display);font-size:18px;font-weight:600;letter-spacing:-.01em;margin-bottom:9px}
+.asset-note p{font-size:13px;color:var(--muted);line-height:1.75}
+.asset-note code{font-family:var(--font-mono);font-size:11px;color:var(--ion-300);background:rgba(61,245,197,.07);padding:2px 6px;border-radius:5px}
+.asset-note pre{margin:12px 0 0;padding:14px;border-radius:12px;background:#070A14;border:1px solid var(--line);font-family:var(--font-mono);font-size:11px;line-height:1.65;color:#C8D2EA;overflow:auto;max-width:100%;white-space:pre-wrap;word-break:break-word}
+.credit-card{display:flex;gap:18px;align-items:center;padding:24px;border-radius:20px;border:1px solid rgba(139,124,255,.28);background:radial-gradient(100% 120% at 0% 0%,rgba(110,91,255,.2),transparent 60%),rgba(255,255,255,.025);min-width:0}
+.credit-card>div{min-width:0}
+.credit-card img{width:58px;height:58px;flex:0 0 58px}
+.credit-card h3{font-family:var(--font-display);font-size:19px;font-weight:600;letter-spacing:-.015em}
+.credit-card p{font-size:13px;color:var(--muted);line-height:1.65;margin-top:5px}
+.credit-card b{color:var(--text);font-weight:600}
+
+/* ========== 12 · Footer ========== */
+footer{padding:40px 0 54px;border-top:1px solid var(--line);background:#060912}
+.foot-grid{display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap}
+.foot-brand{display:flex;align-items:center;gap:12px;font-family:var(--font-display);font-weight:600;letter-spacing:-.02em;font-size:18px}
+.foot-brand img{width:34px;height:34px}
+.foot-brand small{display:block;font-family:var(--font-ui);font-weight:500;font-size:11px;color:var(--slate-300);letter-spacing:0;margin-top:2px}
+.foot-meta{font-size:12px;color:var(--slate-300);text-align:right;line-height:1.7}
+.foot-meta b{color:var(--muted);font-weight:600}
+
+/* ========== 13 · Responsive ========== */
+@media (max-width:1080px){
+  .hero-grid{grid-template-columns:1fr;gap:34px}
+  .hero-copy p.lede{max-width:56ch}
+  .hero-stage{max-width:760px}
+  .tokens-row{grid-template-columns:repeat(3,1fr)}
+  .rules-grid{grid-template-columns:repeat(3,1fr)}
+  .swatch-grid{grid-template-columns:repeat(4,1fr)}
+  .type-grid{grid-template-columns:1fr 1fr}
+  .type-grid .type-card:first-child{grid-column:span 2;min-height:240px}
+}
+@media (max-width:980px){
+  .sec-head{grid-template-columns:1fr;gap:14px}
+  .sec-head p{justify-self:start}
+  .story-grid{grid-template-columns:1fr}
+  .span-3,.span-4,.span-5,.span-6,.span-7,.span-8{grid-column:span 12}
+  .logo-grid .span-3{grid-column:span 6}
+  .logo-grid .span-4{grid-column:span 12}
+  .construct-grid{grid-template-columns:1fr 1fr}
+  .lab-grid .span-5,.lab-grid .span-7{grid-column:span 12}
+  .radar-layout{grid-template-columns:1fr}
+  .type-scale .type-row{grid-template-columns:156px 1fr}
+  .type-row .tm{grid-column:2;text-align:left}
+  .asset-grid{grid-template-columns:1fr 1fr}
+  .asset-foot{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+  .navlinks{display:none}
+  .motion-toggle{margin-left:auto}
+  section{padding:72px 0}
+  .hero{padding-top:112px}
+  .hero-strip{grid-template-columns:1fr 1fr}
+  .swatch-grid{grid-template-columns:1fr 1fr}
+  .grad-row{grid-template-columns:1fr}
+  .semantic-row{grid-template-columns:1fr}
+  .ratio-wrap{grid-template-columns:1fr}
+  .type-grid{grid-template-columns:1fr}
+  .type-grid .type-card:first-child{grid-column:auto}
+  .tokens-row{grid-template-columns:1fr 1fr}
+  .rules-grid{grid-template-columns:1fr 1fr}
+  .donts-list{grid-template-columns:1fr}
+  .construct-grid{grid-template-columns:1fr}
+  .asset-grid{grid-template-columns:1fr}
+  .logo-grid .span-3{grid-column:span 12}
+  .mini-card{flex-direction:column;align-items:flex-start}
+  .foot-meta{text-align:left}
+  .brand-chip small{display:none}
+}
+@media (max-width:460px){
+  .container{width:min(100% - 28px,var(--maxw))}
+  .card-pad{padding:20px}
+  .hero-strip div{padding:14px}
+  .type-row{grid-template-columns:1fr}
+  .type-row .tm{grid-column:auto}
+  .seal-wrap{width:240px;height:240px}
+  .seal-card{width:150px;height:150px}
+  .beam-pct{font-size:28px}
+}
+
+/* ========== 14 · Reduced motion ========== */
+html[data-motion="reduced"] .ignite-play .ig-tile,
+html[data-motion="reduced"] .ignite-play .ig-arc,
+html[data-motion="reduced"] .ignite-play .ig-spark,
+html[data-motion="reduced"] .ignite-play .ig-letter,
+html[data-motion="reduced"] .ignite-play .ig-wspark,
+html[data-motion="reduced"] .ignite-play .hero-tagline{animation:igFade 120ms linear both !important}
+html[data-motion="reduced"] .ig-arc{stroke-dashoffset:0 !important}
+html[data-motion="reduced"] .ig-letter,
+html[data-motion="reduced"] .ig-spark,
+html[data-motion="reduced"] .ig-wspark,
+html[data-motion="reduced"] .hero-tagline{opacity:1 !important}
+html[data-motion="reduced"] .beam-fill::after,
+html[data-motion="reduced"] .grad-card .g.beam::after,
+html[data-motion="reduced"] .a7-halo,
+html[data-motion="reduced"] .mini-visual.a8::after,
+html[data-motion="reduced"] .seal-badge.pulse img,
+html[data-motion="reduced"] .deliver-zone.live .dv-spark-wrap img,
+html[data-motion="reduced"] .deliver-zone.live .dv-ring{animation:none !important}
+html[data-motion="reduced"] .deliver-zone.live .dv-spark-wrap img,
+html[data-motion="reduced"] .deliver-zone.live .dv-title,
+html[data-motion="reduced"] .deliver-zone.live .dv-sub{opacity:1 !important;transform:none !important;animation:igFade 120ms linear both !important}
+html[data-motion="reduced"] .deliver-zone.live .dv-ring{display:none}
+html[data-motion="reduced"] .beam-particle{display:none}
+html[data-motion="reduced"] .radar-sweep{display:none}
+html[data-motion="reduced"] .radar-stage.is-scanning .radar-sweep{opacity:0}
+html[data-motion="reduced"] .mini-visual.a3.scanning .a3-frame,
+html[data-motion="reduced"] .mini-visual.a3.scanning .a3-line{animation:none !important}
+html[data-motion="reduced"] .mini-visual.a3.scanning .a3-line{opacity:0}
+html[data-motion="reduced"] .mini-visual.a3.invalid{animation:none !important}
+html[data-motion="reduced"] .seal-wrap.is-expired .seal-card{filter:grayscale(1);opacity:.45;transform:none;transition:opacity 120ms linear,filter 120ms linear}
+html[data-motion="reduced"] .seal-wrap.is-expired .seal-stamp{transform:translate(-50%,-50%) rotate(-11deg);transition:opacity 120ms linear}
+html[data-motion="reduced"] .radar-node{transition:opacity 120ms linear;transform:translate(-50%,-50%)}
+html[data-motion="reduced"] .file-row{transition:opacity 120ms linear;transform:none}
+html[data-motion="reduced"] *{scroll-behavior:auto !important}
+@keyframes igFade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){
+  html[data-motion="auto"] .ignite-play .ig-tile,
+  html[data-motion="auto"] .ignite-play .ig-spark,
+  html[data-motion="auto"] .ignite-play .ig-letter,
+  html[data-motion="auto"] .ignite-play .ig-wspark,
+  html[data-motion="auto"] .ignite-play .hero-tagline{animation:igFade 120ms linear both !important;opacity:1}
+  html[data-motion="auto"] .ignite-play .ig-arc{animation:none !important;stroke-dashoffset:0 !important}
+  html[data-motion="auto"] .ig-arc{stroke-dashoffset:0 !important}
+  html[data-motion="auto"] .ig-letter,
+  html[data-motion="auto"] .ig-spark,
+  html[data-motion="auto"] .ig-wspark,
+  html[data-motion="auto"] .hero-tagline{opacity:1 !important}
+  html[data-motion="auto"] .beam-fill::after,
+  html[data-motion="auto"] .grad-card .g.beam::after,
+  html[data-motion="auto"] .a7-halo,
+  html[data-motion="auto"] .mini-visual.a8::after,
+  html[data-motion="auto"] .seal-badge.pulse img,
+  html[data-motion="auto"] .deliver-zone.live .dv-spark-wrap img,
+  html[data-motion="auto"] .deliver-zone.live .dv-ring{animation:none !important}
+  html[data-motion="auto"] .deliver-zone.live .dv-spark-wrap img,
+  html[data-motion="auto"] .deliver-zone.live .dv-title,
+  html[data-motion="auto"] .deliver-zone.live .dv-sub{opacity:1 !important;transform:none !important}
+  html[data-motion="auto"] .deliver-zone.live .dv-ring{display:none}
+  html[data-motion="auto"] .beam-particle{display:none}
+  html[data-motion="auto"] .radar-sweep{display:none}
+  html[data-motion="auto"] .mini-visual.a3.scanning .a3-frame,
+  html[data-motion="auto"] .mini-visual.a3.scanning .a3-line{animation:none !important}
+  html[data-motion="auto"] .mini-visual.a3.scanning .a3-line{opacity:0}
+  html[data-motion="auto"] .seal-wrap.is-expired .seal-card{filter:grayscale(1);opacity:.45;transform:none}
+  html[data-motion="auto"] .radar-node{transition:opacity 120ms linear;transform:translate(-50%,-50%)}
+  html[data-motion="auto"] .file-row{transition:opacity 120ms linear;transform:none}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="container">
+    <a class="brand-chip" href="#top" aria-label="Liora brand board, back to top">
+      <img src="liora-mark.svg" alt="">
+      <span>liora</span>
+      <small>Brand System · v1.0</small>
+    </a>
+    <nav class="navlinks" aria-label="Board sections">
+      <a href="#story">Story</a>
+      <a href="#logo">Logo</a>
+      <a href="#color">Color</a>
+      <a href="#type">Type</a>
+      <a href="#motion">Motion lab</a>
+      <a href="#assets">Assets</a>
+    </nav>
+    <button class="motion-toggle" id="motionToggle" type="button" aria-label="Motion setting: follow system. Activate to change." title="Cycle motion: System → Full → Reduced">
+      <i aria-hidden="true"></i><span id="motionLabel">Motion: System</span>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="container">
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <span class="eyebrow">Liora brand identity &amp; motion</span>
+        <h1>Yours alone.<br><em>Nearby.</em></h1>
+        <p class="lede">Private, direct file transfer for Android, Windows and Linux. No cloud, no account, no third party in the middle — just two devices and a beam of light.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#motion">Explore the motion lab <span aria-hidden="true">↓</span></a>
+          <button class="btn" id="replayHero" type="button"><span aria-hidden="true">↻</span> Replay Ignite</button>
+        </div>
+        <div class="hero-meta">
+          <span><b>Developer</b> Ayush Gupta</span>
+          <span><b>Concept</b> The Seal and the Spark</span>
+          <span><b>Status</b> Working name · clearance pending</span>
+        </div>
+      </div>
+      <div class="hero-stage" id="heroStageWrap">
+        <div class="hero-stage-top">
+          <span class="stage-label">A1 · Ignite — hero lockup</span>
+          <span class="tag"><span class="dot"></span> Offline board</span>
+        </div>
+        <svg class="hero-lockup" id="heroLockup" viewBox="0 0 1270 420" role="img" aria-labelledby="heroTitle heroDesc">
+              <title id="heroTitle">Liora — Ignite logo animation</title>
+              <desc id="heroDesc">The app icon tile fades in, two arcs draw upward around a spark that ignites, then the liora wordmark rises into place above the tagline Yours alone. Nearby.</desc>
+              <defs>
+                <clipPath id="hlTileClip"><rect x="20" y="30" width="360" height="360" rx="80.64"/></clipPath>
+                <radialGradient id="hlGlowA" cx="0.2" cy="0.14" r="0.85">
+                  <stop offset="0" stop-color="#6E5BFF" stop-opacity="0.44"/>
+                  <stop offset="0.55" stop-color="#6E5BFF" stop-opacity="0.08"/>
+                  <stop offset="1" stop-color="#6E5BFF" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="hlGlowB" cx="0.84" cy="0.9" r="0.72">
+                  <stop offset="0" stop-color="#3DF5C5" stop-opacity="0.28"/>
+                  <stop offset="0.6" stop-color="#3DF5C5" stop-opacity="0.04"/>
+                  <stop offset="1" stop-color="#3DF5C5" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="hlStroke" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
+                  <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.04"/>
+                </linearGradient>
+                
+    <linearGradient id="hl-beam" x1="70" y1="70" x2="442" y2="442" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6E5BFF"/>
+      <stop offset="0.48" stop-color="#5B8CFF"/>
+      <stop offset="1" stop-color="#3DF5C5"/>
+    </linearGradient>
+    <linearGradient id="hl-spark" x1="150" y1="140" x2="362" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.52" stop-color="#E8FFF9"/>
+      <stop offset="1" stop-color="#7BF9DA"/>
+    </linearGradient>
+    <radialGradient id="hl-glow" cx="256" cy="256" r="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3DF5C5" stop-opacity="0.20"/>
+      <stop offset="0.45" stop-color="#6E5BFF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#6E5BFF" stop-opacity="0"/>
+    </radialGradient>
+                <linearGradient id="hlWordSpark" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#FFFFFF"/>
+                  <stop offset="1" stop-color="#7BF9DA"/>
+                </linearGradient>
+              </defs>
+              <g class="ig-tile">
+                <g clip-path="url(#hlTileClip)">
+                  <rect x="20" y="30" width="360" height="360" fill="#0B1020"/>
+                  <rect x="20" y="30" width="360" height="360" fill="url(#hlGlowA)"/>
+                  <rect x="20" y="30" width="360" height="360" fill="url(#hlGlowB)"/>
+                </g>
+                <rect x="21" y="31" width="358" height="358" rx="79.64" fill="none" stroke="url(#hlStroke)" stroke-width="2"/>
+              </g>
+              <g class="ig-mark" transform="translate(50 60) scale(0.5859375)">
+                <circle cx="256" cy="256" r="170" fill="url(#hl-glow)"/>
+                <g fill="none" stroke="url(#hl-beam)" stroke-width="38" stroke-linecap="round">
+                  <path class="ig-arc ig-arc-r" pathLength="1" d="M305.7 418.58A170 170 0 0 0 305.7 93.42"/>
+                  <path class="ig-arc ig-arc-l" pathLength="1" d="M206.3 418.58A170 170 0 0 1 206.3 93.42"/>
+                </g>
+                <g transform="translate(256 256)"><g class="ig-spark"><path d="M0 -112 C20.16 -20.16 20.16 -20.16 112 0 C20.16 20.16 20.16 20.16 0 112 C-20.16 20.16 -20.16 20.16 -112 0 C-20.16 -20.16 -20.16 -20.16 0 -112Z" fill="url(#hl-spark)"/></g></g>
+              </g>
+              <g class="ig-word" transform="translate(436 344.8) scale(0.36)" fill="#F2F5FF">
+                <g class="ig-letter" style="--i:0"><path d="M225 0 L86 0 L86 -730 L225 -730 L225 0 Z M225 -626 L18 -626 L18 -730 L225 -730 L225 -626 Z"/></g>
+                <g class="ig-letter" style="--i:1"><path d="M549 0 L410 0 L410 -543 L549 -543 L549 0 Z M549 -439 L334 -439 L334 -543 L549 -543 L549 -439 Z"/></g>
+                <g transform="translate(479.5 -683.5)"><g class="ig-wspark"><path d="M0 -94 C16.92 -16.92 16.92 -16.92 94 0 C16.92 16.92 16.92 16.92 0 94 C-16.92 16.92 -16.92 16.92 -94 0 C-16.92 -16.92 -16.92 -16.92 0 -94Z" fill="url(#hlWordSpark)"/></g></g>
+                <g class="ig-letter" style="--i:2"><path d="M970 19 L970 19 Q898 19 843 -4 Q788 -27 750 -66.5 Q712 -106 692.5 -156 Q673 -206 673 -260 L673 -260 L673 -281 Q673 -337 693.5 -387.5 Q714 -438 752.5 -477.5 Q791 -517 846 -539.5 Q901 -562 970 -562 L970 -562 Q1039 -562 1094 -539.5 Q1149 -517 1187.5 -477.5 Q1226 -438 1246 -387.5 Q1266 -337 1266 -281 L1266 -281 L1266 -260 Q1266 -206 1246.5 -156 Q1227 -106 1189 -66.5 Q1151 -27 1096 -4 Q1041 19 970 19 Z M970 -100 L970 -100 Q1021 -100 1056 -122.5 Q1091 -145 1109 -183.5 Q1127 -222 1127 -271 L1127 -271 Q1127 -321 1108.5 -359.5 Q1090 -398 1054.5 -420.5 Q1019 -443 970 -443 L970 -443 Q921 -443 885.5 -420.5 Q850 -398 831 -359.5 Q812 -321 812 -271 L812 -271 Q812 -222 830.5 -183.5 Q849 -145 884 -122.5 Q919 -100 970 -100 Z"/></g>
+                <g class="ig-letter" style="--i:3"><path d="M1527 0 L1388 0 L1388 -543 L1498 -543 L1498 -313 L1495 -313 Q1495 -430 1545 -490 Q1595 -550 1692 -550 L1692 -550 L1712 -550 L1712 -429 L1674 -429 Q1604 -429 1565.5 -391.5 Q1527 -354 1527 -283 L1527 -283 L1527 0 Z"/></g>
+                <g class="ig-letter" style="--i:4"><path d="M2241 0 L2131 0 L2131 -161 L2108 -161 L2108 -340 Q2108 -387 2085 -410 Q2062 -433 2014 -433 L2014 -433 Q1989 -433 1954 -432 Q1919 -431 1883.5 -429.5 Q1848 -428 1820 -426 L1820 -426 L1820 -544 Q1843 -546 1872 -548 Q1901 -550 1931.5 -550.5 Q1962 -551 1989 -551 L1989 -551 Q2073 -551 2128.5 -529 Q2184 -507 2212.5 -460 Q2241 -413 2241 -337 L2241 -337 L2241 0 Z M1956 14 L1956 14 Q1897 14 1852.5 -7 Q1808 -28 1783.5 -67 Q1759 -106 1759 -161 L1759 -161 Q1759 -221 1788.5 -259 Q1818 -297 1871.5 -316 Q1925 -335 1997 -335 L1997 -335 L2123 -335 L2123 -252 L1995 -252 Q1947 -252 1921.5 -228.5 Q1896 -205 1896 -168 L1896 -168 Q1896 -131 1921.5 -108 Q1947 -85 1995 -85 L1995 -85 Q2024 -85 2048.5 -95.5 Q2073 -106 2089.5 -131.5 Q2106 -157 2108 -201 L2108 -201 L2142 -162 Q2137 -105 2114.5 -66 Q2092 -27 2052.5 -6.5 Q2013 14 1956 14 Z"/></g>
+              </g>
+            </svg>
+        <div class="hero-tagline" aria-hidden="true">
+          <strong>Yours alone. Nearby.</strong>
+          <span>Ignite plays once · 900 ms max<br>Tap Replay to run it again</span>
+        </div>
+      </div>
+    </div>
+    <dl class="hero-strip">
+      <div><dt>Pronunciation</dt><dd>lee-OR-ah <span class="mono" style="font-size:11px;color:var(--ion-300);font-weight:500">/liˈɔːrə/</span></dd></div>
+      <div><dt>Meaning</dt><dd>“my light” · Hebrew <i lang="he">אוֹר</i></dd></div>
+      <div><dt>Tagline</dt><dd>Yours alone. Nearby.</dd></div>
+      <div><dt>Motion system</dt><dd>Beam Motion · A1–A8</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="story">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">01 · Name &amp; story</span>
+        <h2>A name that means <em style="font-style:normal;background:var(--beam);-webkit-background-clip:text;background-clip:text;color:transparent">my light</em> — and keeps it close.</h2>
+      </div>
+      <p>Liora is built on one boundary: what is yours stays yours, and what you share travels directly to the person beside you — never through somebody else's server.</p>
+    </div>
+    <div class="story-grid">
+      <article class="card story-card">
+        <span class="num">NAME · 01</span>
+        <h3>Liora — lee-OR-ah</h3>
+        <p>From Hebrew <b>or</b> (<i lang="he">אוֹר</i>), light — read as <b>“my light”</b>: the light that belongs to you. It sounds warm and human, not cryptographic.</p>
+        <div class="name-pron"><span class="ipa">/liˈɔːrə/</span><span>two syllables · stress on OR</span></div>
+        <div class="foot">Lowercase wordmark · spark on the i</div>
+      </article>
+      <article class="card story-card accent">
+        <span class="num">TAGLINE · 02</span>
+        <h3>Yours alone.<br>Nearby.</h3>
+        <p>Six words that hold the product: <b>private by default</b>, <b>direct by nature</b>. One line for stores, packaging, notifications and the first screen.</p>
+        <div class="foot">Descriptor · “Private, direct file transfer for Android, Windows &amp; Linux.”</div>
+      </article>
+      <article class="card story-card">
+        <span class="num">HONESTY · 03</span>
+        <h3>A working name, handled honestly</h3>
+        <p>Liora is a working brand pending trademark and domain clearance before public listings. The mark — <b>the Seal and the Spark</b> — is built to survive a rename without losing recognition.</p>
+        <div class="foot">Rename plan · docs/02 §8</div>
+      </article>
+    </div>
+  </div>
+</section>
+<section id="logo" class="band">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">02 · Logo system</span>
+        <h2>The Seal and the Spark.</h2>
+      </div>
+      <p>Two facing arcs — sender and receiver — cradle a four-point spark: the encrypted beam between them. A lowercase wordmark ends in an open <b>a</b>, and the dot of the <b>i</b> becomes a small spark. The mark never needs a padlock, a key, a cloud or a Wi-Fi glyph.</p>
+    </div>
+
+    <div class="logo-grid">
+      <article class="card logo-tile span-4 on-ink">
+        <div class="stage app"><img src="liora-app-icon.svg" alt="Liora app icon: dark rounded tile with gradient arcs and spark"></div>
+        <div class="cap"><span>App icon · primary</span><code>liora-app-icon.svg</code></div>
+      </article>
+      <article class="card logo-tile span-4 on-ink">
+        <div class="stage"><img src="liora-mark.svg" alt="Liora symbol, Seal and Spark"></div>
+        <div class="cap"><span>Symbol · transparent</span><code>liora-mark.svg</code></div>
+      </article>
+      <article class="card logo-tile span-4 on-light">
+        <div class="stage" style="background:#F4F6FC"><img src="liora-mark-mono.svg" alt="Liora monochrome symbol"></div>
+        <div class="cap"><span>Symbol · monochrome</span><code>liora-mark-mono.svg</code></div>
+      </article>
+
+      <article class="card logo-tile span-6 on-ink">
+        <div class="stage wide"><img src="liora-wordmark-dark.svg" alt="Liora horizontal lockup for dark backgrounds"></div>
+        <div class="cap"><span>Horizontal lockup · dark surfaces</span><code>liora-wordmark-dark.svg</code></div>
+      </article>
+      <article class="card logo-tile span-6 on-light">
+        <div class="stage wide" style="background:#F4F6FC"><img src="liora-wordmark.svg" alt="Liora horizontal lockup for light backgrounds"></div>
+        <div class="cap"><span>Horizontal lockup · light surfaces</span><code>liora-wordmark.svg</code></div>
+      </article>
+
+      <article class="card logo-tile span-5 on-ink">
+        <div class="stage" style="padding:18px 26px 8px"><img src="liora-stacked.svg" alt="Liora stacked lockup with symbol, wordmark and tagline Yours alone. Nearby." style="max-height:320px"></div>
+        <div class="cap"><span>Stacked lockup · splash, installer, covers</span><code>liora-stacked.svg</code></div>
+      </article>
+
+      <article class="card construct-card span-7">
+        <div>
+          <h3>Construction</h3>
+          <p>A 512 grid, two 146° arcs with 38 stroke and 34° gaps top and bottom, and a four-point spark with 0.18 concavity. All wordmark glyphs are outlined from Sora SemiBold; the <b>i</b>-dot is the spark at 94 glyph units.</p>
+        </div>
+        <div class="construct-grid">
+          <svg class="construct-svg" viewBox="0 0 512 512" role="img" aria-labelledby="ccTitle ccDesc">
+            <title id="ccTitle">Liora symbol construction grid</title>
+            <desc id="ccDesc">Construction diagram showing the 512 canvas, arcs at radius 170 with stroke 38, center spark radius 112, and clear-space boundary.</desc>
+            <defs>
+              <pattern id="ccGrid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="rgba(255,255,255,.07)"/></pattern>
+              <linearGradient id="ccBeam" x1="70" y1="70" x2="442" y2="442" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6E5BFF"/><stop offset=".48" stop-color="#5B8CFF"/><stop offset="1" stop-color="#3DF5C5"/></linearGradient>
+              <linearGradient id="ccSpark" x1="150" y1="140" x2="362" y2="372" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".52" stop-color="#E8FFF9"/><stop offset="1" stop-color="#7BF9DA"/></linearGradient>
+            </defs>
+            <rect width="512" height="512" rx="20" fill="#080C18"/>
+            <rect width="512" height="512" rx="20" fill="url(#ccGrid)"/>
+            <line x1="256" y1="20" x2="256" y2="492" stroke="rgba(255,255,255,.16)" stroke-dasharray="3 6"/>
+            <line x1="20" y1="256" x2="492" y2="256" stroke="rgba(255,255,255,.16)" stroke-dasharray="3 6"/>
+            <rect x="40" y="40" width="432" height="432" rx="24" fill="none" stroke="rgba(255,255,255,.22)" stroke-dasharray="7 7"/>
+            <rect x="64" y="64" width="384" height="384" fill="none" stroke="rgba(139,124,255,.4)"/>
+            <circle cx="256" cy="256" r="189" fill="none" stroke="rgba(139,124,255,.42)" stroke-dasharray="4 6"/>
+            <circle cx="256" cy="256" r="170" fill="none" stroke="rgba(91,140,255,.55)" stroke-dasharray="2 5"/>
+            <circle cx="256" cy="256" r="112" fill="none" stroke="rgba(61,245,197,.55)" stroke-dasharray="4 5"/>
+            <path d="M256 256 L311.3 75.3 M256 256 L200.7 75.3 M256 256 L311.3 436.7 M256 256 L200.7 436.7" stroke="rgba(255,255,255,.25)" stroke-width="1"/>
+            <g transform="translate(256 256)" opacity=".94">
+              <g fill="none" stroke="url(#ccBeam)" stroke-width="38" stroke-linecap="round">
+                <path d="M49.7 162.58A170 170 0 0 0 49.7 -162.58"/>
+                <path d="M-49.7 162.58A170 170 0 0 1 -49.7 -162.58"/>
+              </g>
+              <path d="M0 -112 C20.16 -20.16 20.16 -20.16 112 0 C20.16 20.16 20.16 20.16 0 112 C-20.16 20.16 -20.16 20.16 -112 0 C-20.16 -20.16 -20.16 -20.16 0 -112Z" fill="url(#ccSpark)"/>
+            </g>
+            <circle cx="256" cy="256" r="3" fill="#fff"/>
+            <g font-family="JetBrains Mono, monospace" font-size="10" fill="#9AA4BE">
+              <text x="352" y="62">gap 34°</text>
+              <text x="28" y="392">r 170</text>
+              <text x="306" y="252">R 112</text>
+              <text x="40" y="470">clear space 25%</text>
+              <text x="410" y="470" fill="#7BF9DA">512</text>
+            </g>
+          </svg>
+          <ul class="spec-list">
+            <li><span>Canvas / core extent</span><b>512 / 384</b></li>
+            <li><span>Arc radius · stroke</span><b>170 · 38</b></li>
+            <li><span>Arc span · gap</span><b>146° · 34°</b></li>
+            <li><span>Spark radius · concavity</span><b>112 · 0.18</b></li>
+            <li><span>App icon radius · mark scale</span><b>114.69 · 0.83984</b></li>
+            <li><span>Wordmark · tracking</span><b>Sora 600 · −0.02 em</b></li>
+            <li><span>i-dot spark radius</span><b>94 glyph units</b></li>
+            <li><span>Minimum symbol size</span><b>16 px · mono 16 px</b></li>
+            <li><span>Min lockup width</span><b>96 px · stacked 120 px</b></li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="card donts-card span-12">
+        <div>
+          <h3>Don'ts</h3>
+          <p>Six boundaries that keep the mark recognisable and honest.</p>
+        </div>
+        <ul class="donts-list">
+          <li>Do not stretch, outline, or add drop shadows to the mark or wordmark.</li>
+          <li>Do not rotate the symbol outside the defined Ignite entrance.</li>
+          <li>Do not recolor the spark outside the brand gradients.</li>
+          <li>Do not place the logo on busy imagery without a scrim.</li>
+          <li>Do not use padlocks, keys, clouds or Wi-Fi glyphs as the brand mark.</li>
+          <li>Do not write the name as “LIORA”, “liora.” or “LioRa” in running text; the wordmark is lowercase and body copy is “Liora”.</li>
+        </ul>
+      </article>
+    </div>
+  </div>
+</section>
+<section id="color">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">03 · Color system</span>
+        <h2>A dark canvas, one beam, and everything else in Ink.</h2>
+      </div>
+      <p>Iris violet to Ion mint forms the Beam gradient — the only saturated gesture on a screen. Neutrals carry 60% of any view, secondary blues and slates 30%, and accent gradients no more than 10%.</p>
+    </div>
+
+    <div class="swatch-grid">
+      <div class="swatch"><div class="chip" style="background:#070A14"><span>950</span></div><div class="meta"><b>Ink</b><code>#070A14</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#0B1020"><span>900</span></div><div class="meta"><b>Ink</b><code>#0B1020</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#121A2E"><span>800</span></div><div class="meta"><b>Ink</b><code>#121A2E</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#1C2740"><span>700</span></div><div class="meta"><b>Ink</b><code>#1C2740</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#5646E5"><span>600</span></div><div class="meta"><b>Iris</b><code>#5646E5</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#6E5BFF"><span>500</span></div><div class="meta"><b>Iris</b><code>#6E5BFF</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#8B7CFF"><span>400</span></div><div class="meta"><b>Iris</b><code>#8B7CFF</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#5B8CFF"><span>400</span></div><div class="meta"><b>Sky</b><code>#5B8CFF</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#14C9A3"><span>500</span></div><div class="meta"><b>Ion</b><code>#14C9A3</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#3DF5C5"><span>400</span></div><div class="meta"><b>Ion</b><code>#3DF5C5</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#7BF9DA"><span>300</span></div><div class="meta"><b>Ion</b><code>#7BF9DA</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#FFB454"><span>400</span></div><div class="meta"><b>Solar</b><code>#FFB454</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#FF5C7A"><span>500</span></div><div class="meta"><b>Rose</b><code>#FF5C7A</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#F7F8FC"><span style="color:#0B1020;background:rgba(255,255,255,.7)">050</span></div><div class="meta"><b>Mist</b><code>#F7F8FC</code></div></div>
+      <div class="swatch"><div class="chip" style="background:#EEF1F8"><span style="color:#0B1020;background:rgba(255,255,255,.7)">100</span></div><div class="meta"><b>Mist</b><code>#EEF1F8</code></div></div>
+    </div>
+
+    <div class="grad-row">
+      <article class="grad-card">
+        <div class="g beam"></div>
+        <div class="gm"><div class="gm-top"><h4>Beam</h4><code>135° · #6E5BFF → #5B8CFF 48% → #3DF5C5</code></div><p>Symbol arcs, primary CTA, progress beam and highlight strokes.</p></div>
+      </article>
+      <article class="grad-card">
+        <div class="g spark"></div>
+        <div class="gm"><div class="gm-top"><h4>Spark</h4><code>135° · #FFFFFF → #E8FFF9 52% → #7BF9DA</code></div><p>The spark inside the dark-surface symbol and the app icon.</p></div>
+      </article>
+      <article class="grad-card">
+        <div class="g halo"></div>
+        <div class="gm"><div class="gm-top"><h4>Halo</h4><code>radial · rgba(110,91,255,.35) → 0</code></div><p>Ambient background glow behind hero areas; static in reduced motion.</p></div>
+      </article>
+    </div>
+
+    <div class="semantic-row">
+      <article class="sem-card dark">
+        <h4>Semantic · dark (default UI)</h4>
+        <div class="sem-ui">
+          <div class="sem-box"><b>bg.base #070A14</b><small>App canvas — Ink 950</small></div>
+          <div class="sem-box"><b>surface #121A2E</b><small>Cards, sheets, input wells</small></div>
+          <div class="sem-box"><b>text.primary #F2F5FF</b><small>Primary copy and headings</small></div>
+          <div class="sem-box" style="color:#9AA4BE"><b style="color:#9AA4BE">text.secondary #9AA4BE</b><small>Metadata, helper text</small></div>
+        </div>
+        <div class="sem-btns">
+          <span class="sem-btn pri">Send files</span>
+          <span class="sem-btn ghost">Receive</span>
+          <span class="tag" style="color:#3DF5C5;border-color:rgba(61,245,197,.3);background:rgba(61,245,197,.08)"><span class="dot" style="background:#3DF5C5"></span>Success #3DF5C5</span>
+          <span class="tag" style="color:#FFB454;border-color:rgba(255,180,84,.3);background:rgba(255,180,84,.08)"><span class="dot" style="background:#FFB454"></span>Warning #FFB454</span>
+          <span class="tag" style="color:#FF5C7A;border-color:rgba(255,92,122,.3);background:rgba(255,92,122,.08)"><span class="dot" style="background:#FF5C7A"></span>Danger #FF5C7A</span>
+        </div>
+      </article>
+      <article class="sem-card light">
+        <h4>Semantic · light (if offered)</h4>
+        <div class="sem-ui">
+          <div class="sem-box"><b>bg.base #F7F8FC</b><small>Soft paper canvas — Mist 050</small></div>
+          <div class="sem-box"><b>surface #FFFFFF</b><small>Cards and sheets</small></div>
+          <div class="sem-box"><b>text.primary #0B1020</b><small>Primary copy — Ink 900</small></div>
+          <div class="sem-box" style="color:#5B6478"><b style="color:#5B6478">text.secondary #5B6478</b><small>Metadata, helper text</small></div>
+        </div>
+        <div class="sem-btns">
+          <span class="sem-btn pri">Send files</span>
+          <span class="sem-btn ghost" style="color:#5646E5">Receive</span>
+          <span class="tag" style="color:#0C7F68;border-color:rgba(20,201,163,.4);background:rgba(20,201,163,.1)"><span class="dot" style="background:#14C9A3"></span>Success #14C9A3</span>
+          <span class="tag" style="color:#8A5200;border-color:rgba(154,91,0,.3);background:rgba(255,180,84,.14)"><span class="dot" style="background:#9A5B00"></span>Warning #9A5B00</span>
+          <span class="tag" style="color:#B02244;border-color:rgba(201,42,76,.3);background:rgba(255,92,122,.1)"><span class="dot" style="background:#C92A4C"></span>Danger #C92A4C</span>
+        </div>
+      </article>
+    </div>
+
+    <div class="ratio-wrap">
+      <div>
+        <div class="ratio-bar" role="img" aria-label="Color usage ratio: 60 percent neutrals, 30 percent secondary, 10 percent accent"><div class="r1">60% NEUTRALS</div><div class="r2">30% SECONDARY</div><div class="r3">10%</div></div>
+        <div class="ratio-legend" style="margin-top:12px"><span><b>Neutrals</b> Ink · Mist · slate text</span><span><b>Secondary</b> Iris tint · hairline borders</span><span><b>Accent</b> Beam gradient · success · warning · danger</span></div>
+      </div>
+      <ul class="notes" style="margin-top:0">
+        <li><b>Never encode meaning in color alone.</b> Countdown shifts always pair the hue change with seconds text and an icon/label.</li>
+        <li><b>One primary Beam-gradient action per view.</b> Never flood a screen with gradients.</li>
+        <li><b>Contrast minimums:</b> 4.5:1 body text, 3:1 large text and UI components; focus ring 2 px at 2 px offset.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="type" class="band">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">04 · Typography</span>
+        <h2>Sora speaks. Manrope explains. JetBrains Mono proves.</h2>
+      </div>
+      <p>Three variable fonts, all bundled offline under the SIL Open Font License. No network font loading, ever. Display sizes set tight tracking for confidence; UI and body copy stay open and calm; codes and numbers use tabular monospace so digits never jump.</p>
+    </div>
+
+    <div class="type-grid">
+      <article class="card type-card">
+        <div class="meta"><span>Display · Sora</span><span>600–700 · OFL</span></div>
+        <div class="specimen">
+          <div class="big-display">Light that stays <em>close.</em></div>
+        </div>
+        <div class="foot"><span>Headlines, hero numbers, wordmark reference</span><span>Sora-Variable.woff2</span></div>
+      </article>
+      <article class="card type-card">
+        <div class="meta"><span>UI &amp; body · Manrope</span><span>400–700 · OFL</span></div>
+        <div class="specimen">
+          <div class="ui-spec">Send it. Nothing else leaves.</div>
+          <p>Direct transfer between two nearby devices. No account, no cloud, no tracking.</p>
+        </div>
+        <div class="foot"><span>Labels, body, buttons, settings</span><span>Manrope-Variable.woff2</span></div>
+      </article>
+      <article class="card type-card">
+        <div class="meta"><span>Mono · JetBrains Mono</span><span>500–700 · OFL</span></div>
+        <div class="specimen">
+          <div class="mono-spec">K7M-P4QX</div>
+          <div class="mono-sub">84.2 MB/s · 64% · ETA 00:12<br>pairing code · expires in 30 s<br>fingerprint 4C:9A:2E:71:88:B0</div>
+        </div>
+        <div class="foot"><span>Pairing codes, fingerprints, speed and ETA</span><span>JetBrainsMono-Variable.woff2</span></div>
+      </article>
+    </div>
+
+    <div class="card type-scale" aria-label="Type scale">
+      <div class="type-row"><span class="tl">Display · 40/48 · 700</span><span class="ts display">Yours alone. Nearby.</span><span class="tm">Mobile 32/40 · splash, success</span></div>
+      <div class="type-row"><span class="tl">H1 · 32/40 · 600</span><span class="ts h1">Send to a nearby device</span><span class="tm">Mobile 28/36 · desktop titles</span></div>
+      <div class="type-row"><span class="tl">H2 · 24/32 · 600</span><span class="ts h2">Ready to receive</span><span class="tm">Sections, pairing headline</span></div>
+      <div class="type-row"><span class="tl">H3 · 20/28 · 600</span><span class="ts h3">3 files · 4.2 GB</span><span class="tm">Card titles</span></div>
+      <div class="type-row"><span class="tl">Body L · 16/24 · 400</span><span class="ts bodyL">The sender keeps the only copy until you accept.</span><span class="tm">Primary body, manifest summaries</span></div>
+      <div class="type-row"><span class="tl">Body · 14/22 · 400</span><span class="ts" style="font-size:14px;line-height:1.6">Offer expires in 30 seconds and can be used once.</span><span class="tm">Secondary text and lists</span></div>
+      <div class="type-row"><span class="tl">Label · 13/18 · 600</span><span class="ts" style="font-size:13px;font-weight:700;letter-spacing:.01em">PAIR WITH CODE</span><span class="tm">Buttons, tabs, chips</span></div>
+      <div class="type-row"><span class="tl">Code L · 32/40 · 700</span><span class="ts code">K7M-P4QX</span><span class="tm">Mobile 28 · desktop 36 · tabular</span></div>
+    </div>
+
+    <ul class="notes">
+      <li><b>Minimum size 12 px;</b> body copy max ~72 characters; all numerals tabular in live counters.</li>
+      <li><b>Scaling:</b> Android font scale up to 2.0×; desktop UI scale 1.0–2.0; layouts reflow, never truncate critical state.</li>
+      <li><b>Licenses shipped alongside fonts:</b> <code style="font-family:var(--font-mono);font-size:11px;color:var(--ion-300)">fonts/OFL-Sora.txt</code>, <code style="font-family:var(--font-mono);font-size:11px;color:var(--ion-300)">fonts/OFL-Manrope.txt</code>, <code style="font-family:var(--font-mono);font-size:11px;color:var(--ion-300)">fonts/OFL-JetBrainsMono.txt</code>.</li>
+    </ul>
+  </div>
+</section>
+<section id="motion">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">05 · Motion system — Beam Motion</span>
+        <h2>Motion that feels like light finding a path.</h2>
+      </div>
+      <p>Calm, purposeful and never decorative for its own sake. One hero motion per screen, everything interruptible, and every signature has a reduced-motion equivalent that keeps state and meaning intact. Use the Motion switch in the header to test System, Full and Reduced.</p>
+    </div>
+
+    <div class="tokens-row" aria-label="Motion duration tokens">
+      <div class="tok-card"><div class="tn">Instant</div><div class="tv">80 ms</div><div class="td">linear · taps, selection, toggles</div></div>
+      <div class="tok-card"><div class="tn">Micro</div><div class="tv">120–160 ms</div><div class="td">out · hover, chips, icon state</div></div>
+      <div class="tok-card"><div class="tn">Standard</div><div class="tv">200–260 ms</div><div class="td">inOut · sheets, tabs, expand</div></div>
+      <div class="tok-card"><div class="tn">Emphasized</div><div class="tv">360–480 ms</div><div class="td">out · screen transition, deliver</div></div>
+      <div class="tok-card"><div class="tn">Ambient</div><div class="tv">2.4–12 s</div><div class="td">linear · halo, radar sweep, breathe</div></div>
+    </div>
+    <div class="ease-row">
+      <span class="ease-pill"><b>out</b> cubic-bezier(0.16, 1, 0.3, 1)</span>
+      <span class="ease-pill"><b>inOut</b> cubic-bezier(0.65, 0, 0.35, 1)</span>
+      <span class="ease-pill"><b>beam</b> cubic-bezier(0.22, 0.9, 0.24, 1)</span>
+      <span class="ease-pill"><b>springSnap</b> stiffness 420 · damping 30 · mass 0.9</span>
+    </div>
+
+    <div class="lab-grid">
+      <!-- A2 · Seal -->
+      <article class="card lab-card span-5">
+        <div class="lab-head">
+          <div>
+            <span class="code">A2 · SEAL</span>
+            <h3>Seal — 30 s pairing countdown</h3>
+            <p>A single-use offer ring around the QR. Ion until 10 s, Solar from 10 s, Rose from 5 s. At zero the QR blurs, desaturates and stamps Expired; the spark pulses every 5 s.</p>
+          </div>
+        </div>
+        <div class="seal-stage">
+          <div class="seal-wrap" id="sealWrap">
+            <svg class="seal-ring" viewBox="0 0 270 270" aria-hidden="true">
+              <circle class="track" cx="135" cy="135" r="125"/>
+              <circle class="prog" id="sealProg" cx="135" cy="135" r="125"/>
+            </svg>
+            <div class="seal-card" id="sealCard" aria-hidden="true"><svg id="sealQr" viewBox="0 0 25 25" role="presentation"></svg></div>
+            <div class="seal-stamp" id="sealStamp" aria-hidden="true">Expired</div>
+            <div class="seal-badge" id="sealBadge" aria-hidden="true"><img src="liora-mark.svg" alt=""></div>
+          </div>
+          <div class="seal-time" id="sealTime" role="timer" aria-label="Seconds remaining">30.0 s</div>
+          <div class="seal-meta"><span class="state" id="sealState" aria-live="polite">Ready · single use</span></div>
+          <div class="seal-code" aria-label="Demo pairing code">K7M-P4QX</div>
+        </div>
+        <div class="lab-controls">
+          <button class="btn btn-primary btn-sm" id="sealStart" type="button">Start 30 s countdown</button>
+          <div class="seg" role="group" aria-label="Countdown demo speed">
+            <button type="button" data-seal-speed="1" aria-pressed="true">1×</button>
+            <button type="button" data-seal-speed="6" aria-pressed="false">6× demo</button>
+          </div>
+          <span class="lab-status" id="sealStatus">Idle at 30.0 s</span>
+        </div>
+      </article>
+
+      <!-- A4 Beam → A5 Deliver -->
+      <article class="card lab-card span-7">
+        <div class="lab-head">
+          <div>
+            <span class="code">A4 · BEAM → A5 · DELIVER</span>
+            <h3>Beam into Deliver</h3>
+            <p>Progress tracks throughput: particle speed scales with speed and the readout updates at 4 Hz. Completion yields immediately to A5 — spark pulses to 1.25×, two rings expand to 1.6×, title rises 8 px.</p>
+          </div>
+        </div>
+        <div class="beam-stage" id="beamStage">
+          <div class="beam-top">
+            <div class="beam-file">
+              <span class="file-ico" aria-hidden="true">ZIP</span>
+              <div><b id="beamFileName">Holiday-4K-Archive.zip</b><small id="beamFileMeta">3 files · 4.2 GB → Pixel 9 · encrypted</small></div>
+            </div>
+            <div class="beam-pct"><span id="beamPct">0</span><small>%</small></div>
+          </div>
+          <div class="beam-stats"><span id="beamSpeed">Idle · waiting to send</span><span id="beamEta"></span></div>
+          <div class="beam-track" id="beamTrack" role="progressbar" aria-label="Demo transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="beam-fill" id="beamFill"></div>
+            <div class="beam-particles" id="beamParticles" aria-hidden="true"></div>
+          </div>
+          <div class="beam-paths">
+            <div class="file-row" data-at="0.08"><span>video/Holiday-4K.mp4 <span class="dest">→ Movies/Liora</span></span><span class="cat">VIDEO · 2.4 GB</span></div>
+            <div class="file-row" data-at="0.42"><span>photos/Beach-RAW.zip <span class="dest">→ Pictures/Liora</span></span><span class="cat">ARCHIVE · 1.6 GB</span></div>
+            <div class="file-row" data-at="0.74"><span>docs/Itinerary.pdf <span class="dest">→ Documents/Liora</span></span><span class="cat">DOCUMENT · 0.2 GB</span></div>
+          </div>
+          <div class="beam-done" id="beamDone"><span><span class="ok">✓</span> 3 files verified &amp; auto-sorted</span><span class="mono" style="color:var(--ion-300);font-size:10px">SHA-256 · 8.0 s</span></div>
+
+          <div class="deliver-zone" id="deliverZone" aria-hidden="true">
+            <div class="deliver-inner">
+              <div class="dv-spark-wrap">
+                <span class="dv-ring"></span><span class="dv-ring r2"></span>
+                <img src="liora-mark.svg" alt="">
+              </div>
+              <span class="dv-check">A5 · Deliver</span>
+              <div class="dv-title" id="dvTitle">Delivered</div>
+              <div class="dv-sub" id="dvSub">Saved to Movies, Pictures and Documents. Verified end to end — nothing kept inside Liora.</div>
+              <button class="btn btn-sm" id="deliverClose" type="button">Back to Beam</button>
+            </div>
+          </div>
+        </div>
+        <div class="lab-controls">
+          <button class="btn btn-primary btn-sm" id="beamStart" type="button">Run Beam → Deliver</button>
+          <button class="btn btn-sm" id="deliverReplay" type="button">Replay A5 Deliver</button>
+          <span class="lab-status" id="beamStatus">Idle · 4 Hz readout</span>
+        </div>
+      </article>
+
+      <!-- A6 Sweep -->
+      <article class="card lab-card span-7">
+        <div class="lab-head">
+          <div>
+            <span class="code">A6 · SWEEP</span>
+            <h3>Sweep — LAN Radar</h3>
+            <p>User-triggered only. The sweep turns at one revolution per 2.4 s while reachable hosts appear as they are found: Ion for Liora devices, slate for other hosts, a Solar diamond for the gateway. No data is read from other devices.</p>
+          </div>
+        </div>
+        <div class="radar-layout">
+          <div class="radar-stage" id="radarStage" role="img" aria-label="Demo LAN radar with discovered nearby hosts">
+            <svg class="radar-grid" viewBox="0 0 300 300" aria-hidden="true">
+              <g fill="none" stroke="rgba(255,255,255,.09)" stroke-width="1">
+                <circle cx="150" cy="150" r="146"/><circle cx="150" cy="150" r="110"/><circle cx="150" cy="150" r="74"/><circle cx="150" cy="150" r="38"/>
+              </g>
+              <g stroke="rgba(255,255,255,.07)" stroke-width="1"><line x1="150" y1="4" x2="150" y2="296"/><line x1="4" y1="150" x2="296" y2="150"/><line x1="47" y1="47" x2="253" y2="253"/><line x1="253" y1="47" x2="47" y2="253"/></g>
+            </svg>
+            <div class="radar-sweep" id="radarSweep" aria-hidden="true"></div>
+            <img class="radar-center" src="liora-mark.svg" alt="">
+            <div class="radar-node liora" data-t="0.10" data-kind="liora" data-name="Pixel 9" data-ip="192.168.1.24" style="left:68%;top:26%"><span class="dot"></span><span class="lbl">Pixel 9</span></div>
+            <div class="radar-node other" data-t="0.19" data-kind="other" data-name="Unknown host" data-ip="192.168.1.44" style="left:20%;top:29%"><span class="dot"></span><span class="lbl">Unknown host</span></div>
+            <div class="radar-node liora" data-t="0.30" data-kind="liora" data-name="Ayush's laptop" data-ip="192.168.1.18" style="left:35%;top:16%"><span class="dot"></span><span class="lbl">Liora laptop</span></div>
+            <div class="radar-node other" data-t="0.42" data-kind="other" data-name="Printer" data-ip="192.168.1.31" style="left:24%;top:64%"><span class="dot"></span><span class="lbl">Printer</span></div>
+            <div class="radar-node liora" data-t="0.55" data-kind="liora" data-name="Studio PC" data-ip="192.168.1.12" style="left:78%;top:66%"><span class="dot"></span><span class="lbl">Studio PC</span></div>
+            <div class="radar-node gateway" data-t="0.68" data-kind="gateway" data-name="Gateway" data-ip="192.168.1.1" style="left:50%;top:83%"><span class="dot"></span><span class="lbl">Gateway</span></div>
+          </div>
+          <div class="radar-side">
+            <div class="radar-summary" aria-live="polite">
+              <span class="tag"><span class="dot ion"></span>Liora <b id="cntLiora" style="color:var(--text)">0</b></span>
+              <span class="tag"><span class="dot sl"></span>Other <b id="cntOther" style="color:var(--text)">0</b></span>
+              <span class="tag"><span class="dot gw"></span>Gateway <b id="cntGateway" style="color:var(--text)">0</b></span>
+            </div>
+            <div class="radar-progress" id="radarBar" role="progressbar" aria-label="Demo radar scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="radarBarFill"></i></div>
+            <div class="radar-log" id="radarLog" aria-label="Discovered hosts"><div class="radar-empty" id="radarEmpty">No hosts yet. Scan to list reachable devices on this network.</div></div>
+            <div class="lab-controls" style="margin-top:0;padding-top:0">
+              <button class="btn btn-primary btn-sm" id="radarStart" type="button">Scan LAN</button>
+              <span class="lab-status" id="radarStatus">Idle · user-triggered only</span>
+            </div>
+            <p class="radar-note">Demo data only. The real radar lists every reachable local-network host, including non-Liora devices, without reading their content.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- Mini signatures A3 / A7 / A8 -->
+      <div class="mini-grid span-5">
+        <article class="card mini-card">
+          <div class="mini-visual a3" id="a3Visual" aria-hidden="true">
+            <div class="a3-frame"><div class="a3-qr" id="a3Qr"></div></div>
+            <div class="a3-line"></div>
+          </div>
+          <div>
+            <h4>A3 · Scan <span class="mc-code">A3 · SCAN</span></h4>
+            <p>Breathing frame, beam scan line, then a 40 ms bracket snap on decode. Invalid codes shake 6 dp; haptics stay light and never fire on errors.</p>
+            <div class="mc-act">
+              <button class="btn btn-sm" id="a3Scan" type="button">Simulate scan</button>
+              <button class="btn btn-sm" id="a3Bad" type="button">Invalid</button>
+              <span class="mc-status" id="a3Status">Idle</span>
+            </div>
+          </div>
+        </article>
+        <article class="card mini-card">
+          <div class="mini-visual a7" aria-hidden="true"><div class="a7-halo"></div></div>
+          <div>
+            <h4>A7 · Drift <span class="mc-code">A7 · AMBIENT</span></h4>
+            <p>A 12 s halo wandering up to 24 dp at max 18% opacity behind Home and Onboarding. Completely static in reduced motion.</p>
+            <div class="mc-act"><span class="mc-status">Ambient loop · 12 000 ms</span></div>
+          </div>
+        </article>
+        <article class="card mini-card">
+          <div class="mini-visual a8" aria-hidden="true">
+            <svg class="a8-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.4c0 4.6 3.1 8.2 7.5 9.6 4.4-1.4 7.5-5 7.5-9.6V6L12 3Z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></svg>
+          </div>
+          <div>
+            <h4>A8 · Shield <span class="mc-code">A8 · 200 MS</span></h4>
+            <p>A 200 ms shield sweep accompanies the pairing sheet's capture-block caption on Android. The caption remains visible on its own; the icon never carries the message alone.</p>
+            <div class="mc-act"><span class="mc-status">Screen capture blocked on pairing</span></div>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <div class="rules-grid" aria-label="Choreography rules">
+      <div class="rule"><b>R1 · ONE HERO</b>One hero motion per screen at a time; A1 never runs concurrently with A2.</div>
+      <div class="rule"><b>R2 · YIELD</b>A4 yields to A5 the instant completion is verified — no exit animation to sit through.</div>
+      <div class="rule"><b>R3 · INTERRUPTIBLE</b>Navigation, back and cancel never wait for an animation to finish.</div>
+      <div class="rule"><b>R4 · MEANING FIRST</b>Never rely on motion or color alone; every state has text, icon and accessible name.</div>
+      <div class="rule"><b>R5 · FLASH-SAFE</b>Never more than three flashes per second; reduced motion caps transitions at 120 ms.</div>
+    </div>
+  </div>
+</section>
+<section id="assets" class="band">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">06 · Asset library</span>
+        <h2>Everything is local, openable and reproducible.</h2>
+      </div>
+      <p>All assets sit beside this board under <code style="font-family:var(--font-mono);font-size:12px;color:var(--ion-300)">liora/brand/</code>. SVG files are clean vectors with outlined wordmark glyphs — no font dependency at render time. Fonts are bundled variable WOFF2 with their OFL license texts.</p>
+    </div>
+
+    <div class="asset-grid">
+      <a class="asset" href="liora-app-icon.svg" download>
+        <div class="preview"><img src="liora-app-icon.svg" alt=""></div>
+        <div class="a-meta"><div><b>App icon</b><code>liora-app-icon.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="liora-mark.svg" download>
+        <div class="preview"><img src="liora-mark.svg" alt="" style="max-height:82px"></div>
+        <div class="a-meta"><div><b>Symbol</b><code>liora-mark.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="liora-mark-mono.svg" download>
+        <div class="preview light"><img src="liora-mark-mono.svg" alt="" style="max-height:82px"></div>
+        <div class="a-meta"><div><b>Symbol · monochrome</b><code>liora-mark-mono.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="liora-wordmark-dark.svg" download>
+        <div class="preview wide"><img src="liora-wordmark-dark.svg" alt=""></div>
+        <div class="a-meta"><div><b>Horizontal · dark</b><code>liora-wordmark-dark.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="liora-wordmark.svg" download>
+        <div class="preview wide light"><img src="liora-wordmark.svg" alt=""></div>
+        <div class="a-meta"><div><b>Horizontal · light</b><code>liora-wordmark.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="liora-stacked.svg" download>
+        <div class="preview"><img src="liora-stacked.svg" alt="" style="max-height:84px"></div>
+        <div class="a-meta"><div><b>Stacked lockup</b><code>liora-stacked.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="liora-app-icon-mono.svg" download>
+        <div class="preview light"><img src="liora-app-icon-mono.svg" alt="" style="max-height:82px"></div>
+        <div class="a-meta"><div><b>App icon · thematic mono</b><code>liora-app-icon-mono.svg</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="tokens.json" download>
+        <div class="preview" style="align-items:flex-start;justify-content:flex-start;padding:16px 18px;flex-direction:column;gap:6px">
+          <span class="mono" style="font-size:11px;color:var(--ion-300)">"beam": [</span>
+          <span class="mono" style="font-size:11px;color:#C9D3EA">&nbsp;&nbsp;"#6E5BFF", "#5B8CFF",</span>
+          <span class="mono" style="font-size:11px;color:#C9D3EA">&nbsp;&nbsp;"#3DF5C5"</span>
+          <span class="mono" style="font-size:11px;color:var(--ion-300)">]</span>
+        </div>
+        <div class="a-meta"><div><b>Design tokens</b><code>tokens.json · v1.0.0</code></div><span class="a-arrow" aria-hidden="true">↓</span></div>
+      </a>
+      <a class="asset" href="fonts/OFL-Sora.txt" target="_blank" rel="noopener">
+        <div class="preview" style="flex-direction:column;gap:4px;align-items:flex-start;padding:16px 18px">
+          <span style="font-family:var(--font-display);font-size:21px;font-weight:600;letter-spacing:-.02em">Sora · Manrope</span>
+          <span style="font-family:var(--font-mono);font-size:12px;color:var(--ion-300);letter-spacing:.06em">JetBrains Mono</span>
+          <span style="font-size:10px;color:var(--muted)">Bundled variable WOFF2</span>
+        </div>
+        <div class="a-meta"><div><b>Fonts + OFL licenses</b><code>fonts/*.woff2</code></div><span class="a-arrow" aria-hidden="true">↗</span></div>
+      </a>
+      <a class="asset" href="../docs/02_BRAND_IDENTITY_AND_MOTION.md" target="_blank" rel="noopener">
+        <div class="preview" style="align-items:flex-start;justify-content:center;padding:16px 18px;flex-direction:column;gap:5px">
+          <span class="mono" style="font-size:10px;color:var(--ion-300);letter-spacing:.1em">DOCS / 02</span>
+          <span style="font-family:var(--font-display);font-size:16px;font-weight:600;line-height:1.25">Brand Identity<br>&amp; Motion</span>
+        </div>
+        <div class="a-meta"><div><b>Brand specification</b><code>docs/02_BRAND_IDENTITY_AND_MOTION.md</code></div><span class="a-arrow" aria-hidden="true">↗</span></div>
+      </a>
+      <a class="asset" href="README.md" target="_blank" rel="noopener">
+        <div class="preview light" style="align-items:flex-start;justify-content:center;padding:16px 18px;flex-direction:column;gap:5px">
+          <span class="mono" style="font-size:10px;color:var(--iris-600);letter-spacing:.1em">README / EXPORTS</span>
+          <span style="font-family:var(--font-display);font-size:16px;font-weight:600;line-height:1.25;color:var(--ink-900)">Asset guide,<br>exports &amp; tools</span>
+        </div>
+        <div class="a-meta"><div><b>Brand pack guide</b><code>README.md · exports/</code></div><span class="a-arrow" aria-hidden="true">→</span></div>
+      </a>
+      <a class="asset" href="brand-board.html" target="_blank" rel="noopener">
+        <div class="preview" style="flex-direction:column;gap:5px;align-items:flex-start;padding:16px 18px">
+          <span class="mono" style="font-size:10px;color:var(--ion-300);letter-spacing:.1em">THIS BOARD</span>
+          <span style="font-family:var(--font-display);font-size:16px;font-weight:600;line-height:1.25">Animated brand<br>reference</span>
+        </div>
+        <div class="a-meta"><div><b>Brand board</b><code>brand-board.html · offline</code></div><span class="a-arrow" aria-hidden="true">↗</span></div>
+      </a>
+      <a class="asset" href="../docs/00-IMPLEMENTATION_PLAN.md" target="_blank" rel="noopener">
+        <div class="preview" style="align-items:flex-start;justify-content:center;padding:16px 18px;flex-direction:column;gap:5px">
+          <span class="mono" style="font-size:10px;color:var(--ion-300);letter-spacing:.1em">DOCS / 00</span>
+          <span style="font-family:var(--font-display);font-size:16px;font-weight:600;line-height:1.25">Implementation<br>Plan</span>
+        </div>
+        <div class="a-meta"><div><b>Master plan &amp; decisions</b><code>docs/00-IMPLEMENTATION_PLAN.md</code></div><span class="a-arrow" aria-hidden="true">↗</span></div>
+      </a>
+    </div>
+
+    <div class="asset-foot">
+      <div class="asset-note">
+        <h3>Export &amp; rename rules</h3>
+        <p>Generate app artwork from the SVGs and <code>tokens.json</code> — never hand-copy values. Android: vector drawable + adaptive foreground/background/monochrome, 512 px Play icon, notification small icon (monochrome). Windows: multi-size <code>.ico</code> (16–256 px) + tray icons. Linux: hicolor PNG/SVG set. Keep 25% clear space; simplified mono below 24 px.</p>
+        <pre>// tokens.json is the single source of truth
+colors  → tokens.color.core / semantic.dark / semantic.light
+type    → tokens.typography.scale
+motion  → tokens.motion.tokens / easings / signatures
+logo    → tokens.logo.construction / appIcon</pre>
+      </div>
+      <div class="credit-card">
+        <img src="liora-mark.svg" alt="">
+        <div>
+          <h3>Designed &amp; developed by Ayush Gupta.</h3>
+          <p>Official source, releases and updates are delivered through the project's <b>public GitHub repository</b> (URL to be provided later). Liora stays fully offline: v1.0 makes no background update check, sends no telemetry and never calls a cloud service. <b>Any update is explicit, user-initiated and verified.</b></p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">
+            <span class="tag"><span class="dot"></span>Developer · Ayush Gupta</span>
+            <span class="tag">Updates · public GitHub (TBD)</span>
+            <span class="tag">Working name · clearance pending</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="container foot-grid">
+    <div class="foot-brand">
+      <img src="liora-mark.svg" alt="">
+      <div>liora<small>Yours alone. Nearby.</small></div>
+    </div>
+    <div class="foot-meta">
+      <b>Liora Brand Identity &amp; Motion Board · v1.0.0</b><br>
+      Developer &amp; maintainer: Ayush Gupta · Offline single-file reference<br>
+      Working name pending trademark and domain clearance · © 2026 Ayush Gupta
+    </div>
+  </div>
+</footer>
+<script>
+(function(){
+  'use strict';
+  var $ = function(s, r){ return (r || document).querySelector(s); };
+  var $$ = function(s, r){ return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var root = document.documentElement;
+  var mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false, addEventListener: null };
+
+  /* ---------- Motion mode: System → Full → Reduced ---------- */
+  var modes = ['auto', 'full', 'reduced'];
+  var modeIdx = 0;
+  var toggle = $('#motionToggle'), toggleLabel = $('#motionLabel');
+  function isReduced(){
+    var m = root.dataset.motion || 'auto';
+    if (m === 'reduced') return true;
+    if (m === 'full') return false;
+    return !!mq.matches;
+  }
+  function applyMode(){
+    var m = modes[modeIdx];
+    root.dataset.motion = m;
+    var nowReduced = isReduced();
+    var label = m === 'auto' ? 'Motion: System' : m === 'full' ? 'Motion: Full' : 'Motion: Reduced';
+    toggleLabel.textContent = label;
+    toggle.dataset.mode = nowReduced ? 'reduced' : 'full';
+    toggle.setAttribute('aria-label', 'Motion setting: ' + label.replace('Motion: ', '') + '. Activate to cycle System, Full and Reduced.');
+  }
+  toggle.addEventListener('click', function(){
+    modeIdx = (modeIdx + 1) % modes.length;
+    applyMode();
+  });
+  if (mq.addEventListener) mq.addEventListener('change', function(){ if (modeIdx === 0) applyMode(); });
+  applyMode();
+
+  /* ---------- A1 · Ignite ---------- */
+  var heroWrap = $('#heroStageWrap');
+  function playHero(){
+    if (!heroWrap) return;
+    heroWrap.classList.remove('ignite-play');
+    void heroWrap.offsetWidth;
+    heroWrap.classList.add('ignite-play');
+  }
+  playHero();
+  var replayHero = $('#replayHero');
+  if (replayHero) replayHero.addEventListener('click', playHero);
+
+  /* ---------- A2 · Seal ---------- */
+  (function(){
+    var wrap = $('#sealWrap'), prog = $('#sealProg'), badge = $('#sealBadge');
+    var timeEl = $('#sealTime'), stateEl = $('#sealState'), statusEl = $('#sealStatus');
+    var startBtn = $('#sealStart'), qrSvg = $('#sealQr');
+    if (!wrap || !prog) return;
+    var NS = 'http://www.w3.org/2000/svg';
+    var TOTAL = 30, CIRC = 2 * Math.PI * 125;
+    var speed = 1, running = false, raf = 0, lastNow = 0, remaining = TOTAL;
+    var lastPulseSec = -1, lastPulseAt = 0, lastLevel = -1, lastRenderedSec = -1;
+
+    function drawQr(){
+      qrSvg.innerHTML = '';
+      var N = 21, seed = 20261220;
+      function rnd(){ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+      function add(x, y){
+        var r = document.createElementNS(NS, 'rect');
+        r.setAttribute('x', x + 0.06); r.setAttribute('y', y + 0.06);
+        r.setAttribute('width', 0.88); r.setAttribute('height', 0.88);
+        r.setAttribute('rx', 0.08); r.setAttribute('fill', '#0B1020');
+        qrSvg.appendChild(r);
+      }
+      function finder(ox, oy){
+        for (var y = 0; y < 7; y++) for (var x = 0; x < 7; x++){
+          var ring = x === 0 || x === 6 || y === 0 || y === 6;
+          var core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+          if (ring || core) add(ox + x, oy + y);
+        }
+      }
+      function reserved(x, y){
+        return (x < 8 && y < 8) || (x > 12 && y < 8) || (x < 8 && y > 12);
+      }
+      finder(0, 0); finder(14, 0); finder(0, 14);
+      for (var tx = 8; tx <= 12; tx++) if (tx % 2 === 0) add(tx, 6);
+      for (var ty = 8; ty <= 12; ty++) if (ty % 2 === 0) add(6, ty);
+      for (var y = 0; y < N; y++) for (var x = 0; x < N; x++){
+        if (reserved(x, y) || x === 6 || y === 6) continue;
+        if (rnd() > 0.5) add(x, y);
+      }
+    }
+    drawQr();
+
+    function setColor(rem){
+      var color = rem <= 5 ? '#FF5C7A' : rem <= 10 ? '#FFB454' : '#3DF5C5';
+      prog.style.stroke = color;
+      timeEl.classList.toggle('warn', rem <= 10 && rem > 5);
+      timeEl.classList.toggle('danger', rem <= 5);
+      timeEl.classList.toggle('expired', rem <= 0);
+    }
+    function render(rem, force){
+      rem = Math.max(0, Math.min(TOTAL, rem));
+      var frac = rem / TOTAL;
+      prog.style.strokeDasharray = CIRC.toFixed(2);
+      prog.style.strokeDashoffset = (CIRC * (1 - frac)).toFixed(2);
+      timeEl.textContent = rem.toFixed(1) + ' s';
+      prog.setAttribute('aria-hidden', 'true');
+      setColor(rem);
+      var level = rem <= 0 ? 0 : rem <= 5 ? 1 : rem <= 10 ? 2 : 3;
+      if (level !== lastLevel || force){
+        lastLevel = level;
+        if (level === 0) stateEl.textContent = 'Expired · offer consumed';
+        else if (level === 1) stateEl.textContent = 'Expiring · under 5 s';
+        else if (level === 2) stateEl.textContent = 'Expiring soon · 10 s';
+        else stateEl.textContent = running ? 'Offer live · single use' : 'Ready · single use';
+      }
+    }
+    function pulseBadge(now){
+      if (isReduced()) return;
+      if (now - lastPulseAt < 480) return;
+      lastPulseAt = now;
+      badge.classList.remove('pulse');
+      void badge.offsetWidth;
+      badge.classList.add('pulse');
+    }
+    function resetSeal(keepButtonText){
+      cancelAnimationFrame(raf);
+      running = false; remaining = TOTAL; lastPulseSec = -1; lastLevel = -1; lastRenderedSec = -1;
+      wrap.classList.remove('is-expired');
+      badge.classList.remove('pulse');
+      render(TOTAL, true);
+      stateEl.textContent = 'Ready · single use';
+      statusEl.textContent = 'Idle at 30.0 s';
+      if (!keepButtonText) startBtn.textContent = 'Start 30 s countdown';
+    }
+    function expire(){
+      running = false; remaining = 0;
+      wrap.classList.add('is-expired');
+      prog.style.strokeDashoffset = CIRC.toFixed(2);
+      timeEl.textContent = '0.0 s';
+      setColor(0);
+      timeEl.classList.remove('warn'); timeEl.classList.add('danger');
+      stateEl.textContent = 'Expired · offer consumed';
+      statusEl.textContent = 'Expired · single use';
+      startBtn.textContent = 'Restart countdown';
+      startBtn.disabled = false;
+    }
+    function tick(now){
+      if (!running) return;
+      var dt = Math.max(0, (now - lastNow) / 1000);
+      lastNow = now;
+      remaining = Math.max(0, remaining - dt * speed);
+      var sec = Math.ceil(remaining);
+      if (remaining <= 0){ expire(); return; }
+      if (isReduced()){
+        if (sec !== lastRenderedSec){ lastRenderedSec = sec; render(remaining, false); }
+      } else {
+        render(remaining, false);
+        if (sec !== lastPulseSec){
+          lastPulseSec = sec;
+          if (sec > 0 && sec < TOTAL && sec % 5 === 0) pulseBadge(now);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    }
+    function startSeal(){
+      cancelAnimationFrame(raf);
+      wrap.classList.remove('is-expired');
+      badge.classList.remove('pulse');
+      remaining = TOTAL; lastPulseSec = -1; lastLevel = -1; lastRenderedSec = -1;
+      running = true; lastNow = performance.now();
+      startBtn.textContent = 'Restart countdown';
+      statusEl.textContent = 'Running · ' + speed + '× · single use';
+      stateEl.textContent = 'Offer live · single use';
+      render(TOTAL, true);
+      raf = requestAnimationFrame(tick);
+    }
+    startBtn.addEventListener('click', startSeal);
+    $$('[data-seal-speed]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var next = parseFloat(btn.dataset.sealSpeed) || 1;
+        speed = next;
+        if (running) statusEl.textContent = 'Running · ' + speed + '× · single use';
+        $$('[data-seal-speed]').forEach(function(b){ b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+      });
+    });
+    resetSeal();
+  })();
+
+  /* ---------- A4 · Beam + A5 · Deliver ---------- */
+  (function(){
+    var stage = $('#beamStage'), fill = $('#beamFill'), track = $('#beamTrack');
+    var pctEl = $('#beamPct'), speedEl = $('#beamSpeed'), etaEl = $('#beamEta');
+    var startBtn = $('#beamStart'), replayBtn = $('#deliverReplay'), closeBtn = $('#deliverClose');
+    var doneEl = $('#beamDone'), zone = $('#deliverZone'), statusEl = $('#beamStatus');
+    var particleBox = $('#beamParticles'), rows = $$('.file-row', stage || document);
+    if (!stage || !startBtn) return;
+    var pct = $('#beamPct');
+    if (pct) pct.id = 'beamPct';
+    var particleCount = 9, particles = [], raf = 0, running = false;
+    var startAt = 0, duration = 6400, nominal = (4.2 * 1024) / (duration / 1000);
+    var lastTextAt = -9999, deliverTimer = 0, source = 'beam';
+    for (var i = 0; i < particleCount; i++){
+      var p = document.createElement('span');
+      p.className = 'beam-particle'; p.style.opacity = '0';
+      particleBox.appendChild(p); particles.push(p);
+    }
+    function updateParticles(now, speedRatio){
+      if (isReduced()) return;
+      var w = track.clientWidth || 420;
+      for (var i = 0; i < particles.length; i++){
+        var period = (1450 + i * 95) / Math.max(0.55, speedRatio);
+        var t = ((now + i * 173) % period) / period;
+        var x = t * (w - 8);
+        particles[i].style.transform = 'translateX(' + x.toFixed(1) + 'px) scale(' + (0.75 + 0.35 * Math.sin(t * Math.PI)).toFixed(2) + ')';
+        particles[i].style.opacity = Math.sin(Math.PI * t).toFixed(2);
+      }
+    }
+    function hideParticles(){
+      for (var i = 0; i < particles.length; i++) particles[i].style.opacity = '0';
+    }
+    function hideDeliver(){
+      clearTimeout(deliverTimer);
+      zone.classList.remove('show', 'live');
+      zone.setAttribute('aria-hidden', 'true');
+    }
+    function showDeliver(){
+      clearTimeout(deliverTimer);
+      zone.classList.remove('live');
+      void zone.offsetWidth;
+      zone.classList.add('show', 'live');
+      zone.setAttribute('aria-hidden', 'false');
+    }
+    function resetBeam(){
+      cancelAnimationFrame(raf); clearTimeout(deliverTimer);
+      running = false; hideDeliver(); hideParticles();
+      fill.style.width = '0%'; pctEl.textContent = '0'; track.setAttribute('aria-valuenow', '0');
+      rows.forEach(function(r){ r.classList.remove('in'); });
+      doneEl.classList.remove('show');
+      speedEl.textContent = 'Idle · waiting to send'; etaEl.textContent = '';
+      statusEl.textContent = 'Idle · 4 Hz readout'; startBtn.disabled = false;
+    }
+    function completeBeam(){
+      running = false; cancelAnimationFrame(raf);
+      fill.style.width = '100%'; pctEl.textContent = '100'; track.setAttribute('aria-valuenow', '100');
+      rows.forEach(function(r){ r.classList.add('in'); });
+      hideParticles(); doneEl.classList.add('show');
+      speedEl.textContent = 'Complete · 671.8 MB/s avg'; etaEl.textContent = '4.2 GB';
+      statusEl.textContent = 'Delivered · handing off to A5'; startBtn.disabled = false;
+      deliverTimer = setTimeout(function(){
+        source = 'beam';
+        showDeliver();
+      }, isReduced() ? 120 : 320);
+    }
+    function beamTick(now){
+      if (!running) return;
+      var elapsed = now - startAt;
+      var t = Math.min(1, elapsed / duration);
+      fill.style.width = (t * 100).toFixed(2) + '%';
+      var speed = nominal * (1 + 0.08 * Math.sin(elapsed / 520) + 0.035 * Math.sin(elapsed / 170));
+      rows.forEach(function(r){ if (t >= parseFloat(r.dataset.at)) r.classList.add('in'); });
+      if (now - lastTextAt >= 250 || t >= 1){
+        lastTextAt = now;
+        var p = Math.round(t * 100);
+        pctEl.textContent = String(p);
+        track.setAttribute('aria-valuenow', String(p));
+        if (t < 1){
+          speedEl.textContent = 'Sending · ' + speed.toFixed(1) + ' MB/s';
+          var eta = Math.max(1, Math.ceil((1 - t) * duration / 1000));
+          etaEl.textContent = 'ETA 00:' + String(eta).padStart(2, '0');
+        }
+      }
+      updateParticles(now, speed / nominal);
+      if (t >= 1){ completeBeam(); return; }
+      raf = requestAnimationFrame(beamTick);
+    }
+    function startBeam(){
+      cancelAnimationFrame(raf); clearTimeout(deliverTimer);
+      hideDeliver(); hideParticles();
+      rows.forEach(function(r){ r.classList.remove('in'); });
+      doneEl.classList.remove('show');
+      duration = isReduced() ? 4800 : 6400;
+      nominal = (4.2 * 1024) / (duration / 1000);
+      running = true; startAt = performance.now(); lastTextAt = -9999;
+      startBtn.disabled = true;
+      fill.style.width = '0%'; pctEl.textContent = '0'; track.setAttribute('aria-valuenow', '0');
+      speedEl.textContent = 'Sending · …'; etaEl.textContent = '';
+      statusEl.textContent = 'Sending · ' + (isReduced() ? 'no particles · ≤ 4 Hz' : 'particles follow throughput');
+      raf = requestAnimationFrame(beamTick);
+    }
+    startBtn.addEventListener('click', startBeam);
+    replayBtn.addEventListener('click', function(){
+      source = 'standalone';
+      clearTimeout(deliverTimer);
+      // If a beam is running, let it finish; standalone replay just shows the completion beat.
+      zone.classList.remove('show', 'live');
+      void zone.offsetWidth;
+      showDeliver();
+    });
+    closeBtn.addEventListener('click', function(){
+      hideDeliver();
+      if (!running && parseFloat(fill.style.width) >= 100) statusEl.textContent = 'Delivered · A5 played';
+      else statusEl.textContent = running ? 'Sending · beam continues' : 'Idle · 4 Hz readout';
+    });
+    resetBeam();
+  })();
+
+  /* ---------- A6 · Sweep radar ---------- */
+  (function(){
+    var stage = $('#radarStage'), sweep = $('#radarSweep'), bar = $('#radarBar'), barFill = $('#radarBarFill');
+    var startBtn = $('#radarStart'), statusEl = $('#radarStatus'), logEl = $('#radarLog'), emptyEl = $('#radarEmpty');
+    var nodes = $$('.radar-node', stage || document);
+    if (!stage || !startBtn) return;
+    var duration = 4800, raf = 0, running = false, startAt = 0;
+    var rows = [], counts = { liora: 0, other: 0, gateway: 0 };
+    var countEls = { liora: $('#cntLiora'), other: $('#cntOther'), gateway: $('#cntGateway') };
+    nodes.forEach(function(node){
+      var row = document.createElement('div');
+      row.className = 'radar-log-row ' + node.dataset.kind;
+      var dot = document.createElement('i');
+      var name = document.createElement('b'); name.textContent = node.dataset.name;
+      var ip = document.createElement('span'); ip.textContent = node.dataset.ip;
+      row.appendChild(dot); row.appendChild(name); row.appendChild(ip);
+      logEl.appendChild(row); rows.push(row);
+    });
+    function updateCounts(){
+      countEls.liora.textContent = String(counts.liora);
+      countEls.other.textContent = String(counts.other);
+      countEls.gateway.textContent = String(counts.gateway);
+    }
+    function resetRadar(){
+      cancelAnimationFrame(raf); running = false;
+      stage.classList.remove('is-scanning');
+      nodes.forEach(function(n){ n.classList.remove('visible'); });
+      rows.forEach(function(r){ r.classList.remove('visible'); });
+      if (emptyEl) emptyEl.hidden = false;
+      counts = { liora: 0, other: 0, gateway: 0 }; updateCounts();
+      barFill.style.width = '0%'; bar.setAttribute('aria-valuenow', '0');
+      statusEl.textContent = 'Idle · user-triggered only'; startBtn.disabled = false;
+    }
+    function finishRadar(){
+      running = false; stage.classList.remove('is-scanning');
+      barFill.style.width = '100%'; bar.setAttribute('aria-valuenow', '100');
+      statusEl.textContent = counts.liora + ' Liora · ' + counts.other + ' other · ' + counts.gateway + ' gateway';
+      startBtn.disabled = false; startBtn.textContent = 'Scan LAN again';
+    }
+    function radarTick(now){
+      if (!running) return;
+      var elapsed = now - startAt;
+      var t = Math.min(1, elapsed / duration);
+      if (!isReduced()){
+        var deg = ((elapsed / 2400) * 360) % 360;
+        stage.style.setProperty('--ang', deg.toFixed(2) + 'deg');
+      }
+      barFill.style.width = (t * 100).toFixed(1) + '%';
+      bar.setAttribute('aria-valuenow', String(Math.round(t * 100)));
+      for (var i = 0; i < nodes.length; i++){
+        var node = nodes[i];
+        if (!node.classList.contains('visible') && t >= parseFloat(node.dataset.t)){
+          node.classList.add('visible'); rows[i].classList.add('visible');
+          if (emptyEl) emptyEl.hidden = true;
+          var k = node.dataset.kind;
+          if (counts[k] !== undefined){ counts[k]++; updateCounts(); }
+        }
+      }
+      if (t >= 1){ finishRadar(); return; }
+      raf = requestAnimationFrame(radarTick);
+    }
+    function startRadar(){
+      resetRadar();
+      startBtn.textContent = 'Scanning…'; startBtn.disabled = true;
+      running = true; startAt = performance.now();
+      stage.classList.add('is-scanning');
+      statusEl.textContent = isReduced() ? 'Scanning · static ring · progress bar' : 'Scanning · 1 rev / 2.4 s · user-triggered';
+      raf = requestAnimationFrame(radarTick);
+    }
+    startBtn.addEventListener('click', startRadar);
+    resetRadar();
+  })();
+
+  /* ---------- A3 · Scan mini ---------- */
+  (function(){
+    var visual = $('#a3Visual'), qr = $('#a3Qr'), statusEl = $('#a3Status');
+    var scanBtn = $('#a3Scan'), badBtn = $('#a3Bad');
+    if (!visual || !qr) return;
+    for (var i = 0; i < 25; i++) qr.appendChild(document.createElement('i'));
+    var timer = 0;
+    scanBtn.addEventListener('click', function(){
+      clearTimeout(timer);
+      visual.classList.remove('decoded', 'invalid', 'scanning');
+      void visual.offsetWidth;
+      visual.classList.add('scanning');
+      statusEl.textContent = 'Scanning…';
+      timer = setTimeout(function(){
+        visual.classList.remove('scanning');
+        visual.classList.add('decoded');
+        statusEl.textContent = isReduced() ? 'Decoded (static) · light haptic' : 'Decoded · brackets snapped 40 ms · light haptic ✓';
+      }, 1500);
+    });
+    badBtn.addEventListener('click', function(){
+      clearTimeout(timer);
+      visual.classList.remove('scanning', 'decoded', 'invalid');
+      void visual.offsetWidth;
+      statusEl.textContent = 'Invalid code · no haptic';
+      if (isReduced()) return;
+      visual.classList.add('invalid');
+      timer = setTimeout(function(){ visual.classList.remove('invalid'); }, 200);
+    });
+  })();
+})();
+</script>
+</body>
+</html>

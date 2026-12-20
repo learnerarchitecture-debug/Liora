@@ -1,0 +1,26 @@
+[package]
+name = "liora-desktop"
+description = "Liora native desktop app (Windows + Linux): Rust egui/eframe 0.38+ on wgpu, AccessKit accessibility (ADR-0002)."
+# NOTE: this package is its own workspace root. Cargo requires workspace members to be
+# hierarchically below the workspace root (verified on cargo 1.100.1), and doc 04 §2
+# places the core workspace at core/ with desktop/ as a sibling directory. Package
+# fields below are therefore explicit and must stay in sync with core/Cargo.toml
+# [workspace.package]. Build from this directory:
+#   cargo build --release --locked -p liora-desktop
+version = "0.1.0"
+edition = "2024"
+authors = ["Ayush Gupta"]
+rust-version = "1.85"
+repository = "https://github.com/learnerarchitecture-debug/Liora"
+
+[dependencies]
+liora-core = { path = "../core/liora-core" }
+
+# Phase 4 adds: eframe/egui (wgpu backend; DX12 on Windows), the `windows` crate,
+# platform modules under src/platform/windows/ and src/platform/linux/, tray/toast/taskbar
+# integration, and the custom title bar. No WebView/Electron/JS runtime, ever (doc 04 §1).
+
+[workspace]
+# Separate workspace keeps the core/ workspace lean: core crates never depend on UI
+# crates (doc 04 §2 dependency direction), so core CI matrices do not compile the
+# desktop UI stack. The desktop workspace builds liora-core as a path dependency.

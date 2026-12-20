@@ -1,0 +1,22 @@
+[package]
+name = "liora-proto"
+description = "Framing, control messages, versioning, error codes, and validation for the `liora/1` wire protocol."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[dependencies]
+# Protobuf runtime for the normative `liora.v1` schema (doc 06 §4.3). Vetted crate;
+# recorded in the SBOM per doc 12 §5.3. Version pinned by Cargo.lock (doc 12 §2).
+prost = "0.13"
+
+[build-dependencies]
+# Code generation from proto/liora.proto. prost-build requires a protoc binary;
+# protoc-bin-vendored ships a version-pinned prebuilt protoc per platform so the
+# build is hermetic and reproducible without system tools (doc 12 §2). The
+# resolved versions are pinned by Cargo.lock and recorded in the SBOM.
+prost-build = "0.13"
+protoc-bin-vendored = "3"

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="lmTitle lmDesc">
+  <title id="lmTitle">Liora symbol — the Seal and the Spark</title>
+  <desc id="lmDesc">Two facing arcs in a violet-to-mint beam gradient surround a four-point white-to-mint spark.</desc>
+  <defs>
+    <linearGradient id="beam" x1="70" y1="70" x2="442" y2="442" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6E5BFF"/>
+      <stop offset="0.48" stop-color="#5B8CFF"/>
+      <stop offset="1" stop-color="#3DF5C5"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="150" y1="140" x2="362" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.52" stop-color="#E8FFF9"/>
+      <stop offset="1" stop-color="#7BF9DA"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="256" r="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3DF5C5" stop-opacity="0.20"/>
+      <stop offset="0.45" stop-color="#6E5BFF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#6E5BFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+    <circle cx="256" cy="256" r="170" fill="url(#glow)"/>
+    <g fill="none" stroke="url(#beam)" stroke-width="38" stroke-linecap="round">
+      <path d="M305.7 418.58A170 170 0 0 0 305.7 93.42"/>
+      <path d="M206.3 418.58A170 170 0 0 1 206.3 93.42"/>
+    </g>
+    <g transform="translate(256 256)"><path d="M0 -112 C20.16 -20.16 20.16 -20.16 112 0 C20.16 20.16 20.16 20.16 0 112 C-20.16 20.16 -20.16 20.16 -112 0 C-20.16 -20.16 -20.16 -20.16 0 -112Z" fill="url(#spark)"/></g>
+</svg>

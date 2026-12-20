@@ -1,0 +1,18 @@
+[package]
+name = "liora-core"
+description = "Facade: sessions, orchestration, state machines, and view models for Liora."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[dependencies]
+liora-proto = { path = "../liora-proto" }
+liora-crypto = { path = "../liora-crypto" }
+liora-transfer = { path = "../liora-transfer" }
+liora-discovery = { path = "../liora-discovery" }
+liora-radar = { path = "../liora-radar" }
+liora-storage = { path = "../liora-storage" }
+liora-platform = { path = "../liora-platform" }

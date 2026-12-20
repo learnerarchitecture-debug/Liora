@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="360" viewBox="0 0 1100 360" role="img" aria-labelledby="lwTitle lwDesc">
+  <title id="lwTitle">Liora — horizontal lockup</title>
+  <desc id="lwDesc">The Seal and Spark symbol beside the lowercase liora wordmark with a spark dot on the i.</desc>
+  <defs>
+    <linearGradient id="lwBeam" x1="70" y1="70" x2="442" y2="442" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5646E5"/><stop offset="0.48" stop-color="#5B8CFF"/><stop offset="1" stop-color="#14C9A3"/>
+    </linearGradient>
+    <linearGradient id="lwSpark" x1="150" y1="140" x2="362" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5646E5"/><stop offset="0.52" stop-color="#5B8CFF"/><stop offset="1" stop-color="#14C9A3"/>
+    </linearGradient>
+    <linearGradient id="lwGlow" cx="256" cy="256" r="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3DF5C5" stop-opacity="0.20"/>
+      <stop offset="0.45" stop-color="#6E5BFF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#6E5BFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lwWordSpark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6E5BFF"/><stop offset="0.55" stop-color="#5B8CFF"/><stop offset="1" stop-color="#14C9A3"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 10) scale(0.6640625)">
+    
+    <g fill="none" stroke="url(#lwBeam)" stroke-width="38" stroke-linecap="round">
+      <path d="M305.7 418.58A170 170 0 0 0 305.7 93.42"/>
+      <path d="M206.3 418.58A170 170 0 0 1 206.3 93.42"/>
+    </g>
+    <g transform="translate(256 256)"><path d="M0 -112 C20.16 -20.16 20.16 -20.16 112 0 C20.16 20.16 20.16 20.16 0 112 C-20.16 20.16 -20.16 20.16 -112 0 C-20.16 -20.16 -20.16 -20.16 0 -112Z" fill="url(#lwSpark)"/></g>
+  </g>
+  <g transform="translate(346 299.85) scale(0.32)" fill="#0B1020">
+      <path d="M225 0 L86 0 L86 -730 L225 -730 L225 0 Z M225 -626 L18 -626 L18 -730 L225 -730 L225 -626 Z"/>
+      <path d="M549 0 L410 0 L410 -543 L549 -543 L549 0 Z M549 -439 L334 -439 L334 -543 L549 -543 L549 -439 Z"/>
+      <path d="M970 19 L970 19 Q898 19 843 -4 Q788 -27 750 -66.5 Q712 -106 692.5 -156 Q673 -206 673 -260 L673 -260 L673 -281 Q673 -337 693.5 -387.5 Q714 -438 752.5 -477.5 Q791 -517 846 -539.5 Q901 -562 970 -562 L970 -562 Q1039 -562 1094 -539.5 Q1149 -517 1187.5 -477.5 Q1226 -438 1246 -387.5 Q1266 -337 1266 -281 L1266 -281 L1266 -260 Q1266 -206 1246.5 -156 Q1227 -106 1189 -66.5 Q1151 -27 1096 -4 Q1041 19 970 19 Z M970 -100 L970 -100 Q1021 -100 1056 -122.5 Q1091 -145 1109 -183.5 Q1127 -222 1127 -271 L1127 -271 Q1127 -321 1108.5 -359.5 Q1090 -398 1054.5 -420.5 Q1019 -443 970 -443 L970 -443 Q921 -443 885.5 -420.5 Q850 -398 831 -359.5 Q812 -321 812 -271 L812 -271 Q812 -222 830.5 -183.5 Q849 -145 884 -122.5 Q919 -100 970 -100 Z"/>
+      <path d="M1527 0 L1388 0 L1388 -543 L1498 -543 L1498 -313 L1495 -313 Q1495 -430 1545 -490 Q1595 -550 1692 -550 L1692 -550 L1712 -550 L1712 -429 L1674 -429 Q1604 -429 1565.5 -391.5 Q1527 -354 1527 -283 L1527 -283 L1527 0 Z"/>
+      <path d="M2241 0 L2131 0 L2131 -161 L2108 -161 L2108 -340 Q2108 -387 2085 -410 Q2062 -433 2014 -433 L2014 -433 Q1989 -433 1954 -432 Q1919 -431 1883.5 -429.5 Q1848 -428 1820 -426 L1820 -426 L1820 -544 Q1843 -546 1872 -548 Q1901 -550 1931.5 -550.5 Q1962 -551 1989 -551 L1989 -551 Q2073 -551 2128.5 -529 Q2184 -507 2212.5 -460 Q2241 -413 2241 -337 L2241 -337 L2241 0 Z M1956 14 L1956 14 Q1897 14 1852.5 -7 Q1808 -28 1783.5 -67 Q1759 -106 1759 -161 L1759 -161 Q1759 -221 1788.5 -259 Q1818 -297 1871.5 -316 Q1925 -335 1997 -335 L1997 -335 L2123 -335 L2123 -252 L1995 -252 Q1947 -252 1921.5 -228.5 Q1896 -205 1896 -168 L1896 -168 Q1896 -131 1921.5 -108 Q1947 -85 1995 -85 L1995 -85 Q2024 -85 2048.5 -95.5 Q2073 -106 2089.5 -131.5 Q2106 -157 2108 -201 L2108 -201 L2142 -162 Q2137 -105 2114.5 -66 Q2092 -27 2052.5 -6.5 Q2013 14 1956 14 Z"/>
+      <g transform="translate(479.5 -683.5)"><path d="M0 -94 C16.92 -16.92 16.92 -16.92 94 0 C16.92 16.92 16.92 16.92 0 94 C-16.92 16.92 -16.92 16.92 -94 0 C-16.92 -16.92 -16.92 -16.92 0 -94Z" fill="url(#lwWordSpark)"/></g>
+  </g>
+</svg>

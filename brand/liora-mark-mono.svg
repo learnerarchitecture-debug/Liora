@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#0B1020" role="img" aria-labelledby="lmmTitle lmmDesc">
+  <title id="lmmTitle">Liora symbol — monochrome</title>
+  <desc id="lmmDesc">Single-colour Seal and Spark symbol; inherits CSS color when inlined.</desc>
+  <g fill="none" stroke="currentColor" stroke-width="42" stroke-linecap="round">
+      <path d="M305.7 418.58A170 170 0 0 0 305.7 93.42"/>
+      <path d="M206.3 418.58A170 170 0 0 1 206.3 93.42"/>
+  </g>
+  <g transform="translate(256 256)"><path d="M0 -116 C20.88 -20.88 20.88 -20.88 116 0 C20.88 20.88 20.88 20.88 0 116 C-20.88 20.88 -20.88 20.88 -116 0 C-20.88 -20.88 -20.88 -20.88 0 -116Z" fill="currentColor"/></g>
+</svg>

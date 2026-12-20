@@ -1,0 +1,9 @@
+[package]
+name = "liora-discovery"
+description = "mDNS (`_liora._tcp.local.`) and UDP 43872 fallback advertising, rotating discovery IDs, and visibility state."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
