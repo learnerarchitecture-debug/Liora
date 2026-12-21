@@ -8,7 +8,7 @@
 
 *Private, direct file transfer for Android, Windows & Linux*
 
-[![Status](https://img.shields.io/badge/status-v1.0%20specs%20complete%20%C2%B7%20implementation%20in%20progress-6E5BFF?style=for-the-badge)](docs/00-IMPLEMENTATION_PLAN.md)
+[![Status](https://img.shields.io/badge/status-core%20engine%20%2B%20apps%20built%20%C2%B7%20tests%20green%20%C2%B7%20unsigned%20test%20builds-6E5BFF?style=for-the-badge)](docs/00-IMPLEMENTATION_PLAN.md)
 [![Offline](https://img.shields.io/badge/100%25%20offline-zero%20telemetry%20%C2%B7%20no%20cloud-0B1020?style=for-the-badge&labelColor=0B1020)](#-privacy-by-architecture)
 [![Security](https://img.shields.io/badge/TLS%201.3%20%2B%20hybrid%20PQC-X25519MLKEM768-5B8CFF?style=for-the-badge)](docs/05_SECURITY_ARCHITECTURE.md)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-3DF5C5?style=for-the-badge&labelColor=0B1020)](#-platform-support)
@@ -22,7 +22,7 @@
 > **Liora** *(lee-OR-ah, /liˈɔːrə/)* — from Hebrew *or* (אוֹר, light): **“my light.”**
 > Two nearby devices, one private beam: files travel directly over your local network, end to end encrypted, with **no account, no cloud, and no internet requirement**.
 
-> ⚠️ **Project status:** the full v1.0 specification set and brand identity pack are complete; implementation is in progress. **No signed releases or installers are published yet** — watch this repository for the first signed artifacts. “Liora” is a working name pending trademark/domain clearance.
+> ⚠️ **Project status:** the v1.0 specification set, brand pack, secure core engine, and both app UIs are implemented. The Rust core passes its full test suite — including end-to-end loopback transfers over the real `liora/1` protocol — and building from source produces **unsigned, test-only** Android APK and Windows installer artifacts. **No signed or publicly published releases yet:** signing, the independent security review, and CI hardening land before v1.0. “Liora” is a working name pending trademark/domain clearance.
 
 ---
 
@@ -155,7 +155,7 @@ Open [`brand/brand-board.html`](brand/brand-board.html) in any browser for the o
 
 ## 🔨 Building from source
 
-> **Status:** Phase 0/1 — the Rust workspace scaffold, wire-protocol crate (`liora-proto`), and crypto-composition crate (`liora-crypto`) are in the tree; the transfer engine, storage pipeline, UIs, and packaging land in subsequent phases. Nothing here produces a shippable binary yet.
+> **Status:** the secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Building from source produces **unsigned, test-only** artifacts; the core test suite (91 tests, including end-to-end loopback transfers) passes. Signing, the independent security review, and CI hardening land before v1.0.
 
 Planned layout (see [doc 04 §2](docs/04_SYSTEM_ARCHITECTURE.md)):
 
@@ -175,18 +175,23 @@ liora/
 Toolchain baseline (pinned per [doc 12 §2](docs/12_BUILD_RELEASE_AND_SIGNING.md)): Rust stable (edition 2024, MSVC on Windows), Flutter 3.50.x stable + Dart, Android SDK API 37 + NDK r30, OpenJDK 21, VS 2022 Build Tools, CMake, Inno Setup 6, Node 22 (brand tooling).
 
 ```powershell
-# Core workspace (host target)
+# 1) Core workspace — full test suite (91 tests, incl. end-to-end loopback transfers)
 cd core
 cargo test --workspace
+cd ..
 
-# Desktop app (own workspace; Phase 4 wires the egui UI)
-cd ../desktop
-cargo build --release --locked -p liora-desktop
-
-# Android app (Phase 3 wires the Rust FFI libraries first)
-cd ../android
+# 2) Android — build the Rust FFI native libs, then the APK.
+#    build_native.ps1 cross-compiles liora-ffi (arm64-v8a + x86_64) into jniLibs.
+pwsh android/tool/build_native.ps1
+cd android
 flutter pub get
-flutter build apk --release   # requires cargo-ndk + liora-ffi, Phase 3
+flutter build apk --release   # -> build/app/outputs/flutter-apk/app-release.apk
+cd ..
+
+# 3) Windows desktop — release exe, then the Inno Setup installer
+cd desktop
+cargo build --release -p liora-desktop   # -> target/release/liora-desktop.exe
+iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-0.1.0.exe
 ```
 
 Quality gates G1–G5 (core proof → alpha installables → beta → v1.0 → Linux) and the Definition of Done are defined in [doc 11](docs/11_TEST_AND_SECURITY_VERIFICATION.md); every public release passes them.
@@ -208,7 +213,7 @@ Use **GitHub private vulnerability reporting / Security Advisories** on this rep
 | Milestone | Deliverable |
 |---|---|
 | M0–M1 | Specs ✅ · brand ✅ · scaffold ✅ · secure core + pairing proof (crypto crates, test vectors TV-01–TV-10) |
-| M2 | Internal alpha: first Android APK + Windows installer, full send/receive loop |
+| M2 | Internal alpha: **first Android APK + Windows installer built** (unsigned test artifacts; send/receive loop verified end to end) |
 | M3 | Beta: fuzzing in CI, performance evidence (W1–W6), accessibility baseline, LAN Radar |
 | M4 | **v1.0 Android + Windows:** external security review clean, signed artifacts, SBOM + checksums published here |
 | M5 | **Linux:** AppImage / `.deb` / `.rpm`, three-OS interop matrix |
