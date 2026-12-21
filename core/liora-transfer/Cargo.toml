@@ -10,3 +10,6 @@ repository.workspace = true
 
 [dependencies]
 liora-proto = { path = "../liora-proto" }
+liora-storage = { path = "../liora-storage" }
+blake3 = "1"
+prost = "0.13"

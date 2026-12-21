@@ -22,8 +22,10 @@
 
 pub mod code;
 pub mod identity;
+pub mod pake;
 pub mod qr;
 pub mod rng;
+pub mod tls;
 pub mod transcript;
 pub mod words;
 pub mod zeroize;
@@ -72,6 +74,10 @@ pub const EXPORTER_CONTEXT_RESUME_PREFIX: &[u8] = b"liora/1-resume";
 pub const TRANSCRIPT_TAG: &[u8] = b"liora/1 transcript";
 /// Identity-authentication message tag (doc 06 §5.2): `M = tag || T`.
 pub const IDENTITY_AUTH_TAG: &[u8] = b"liora/1 identity auth";
+/// SPAKE2 password-hash domain tag (pinned `liora/1` definition; RFC 9382
+/// §3.2 leaves the password mapping to the application):
+/// `w = OS2IP(SHA-512(tag || code_ascii)) mod n`.
+pub const SPAKE2_PASSWORD_TAG: &[u8] = b"liora/1 spake2 password";
 
 // Fixed lengths (doc 06 §1.2, §4.3, §5).
 /// Offer ID length in bytes.

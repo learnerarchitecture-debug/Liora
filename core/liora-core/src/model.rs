@@ -1,0 +1,241 @@
+//! Serializable view models shared with the FFI and UI layers.
+
+use serde::{Deserialize, Serialize};
+
+/// A file published by the receiver.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SavedFileView {
+    /// Display name (last path component, sanitized).
+    pub name: String,
+    /// Relative path inside the transfer.
+    pub relative_path: String,
+    /// Category key (`images`, `videos`, ...).
+    pub category: String,
+    /// Category folder name (`Images`, `Videos`, ...).
+    pub category_dir: String,
+    /// File size in bytes.
+    pub size: u64,
+    /// Final path on the receiver (inside the configured download root).
+    pub final_path: String,
+    /// Detected MIME type.
+    pub mime: String,
+    /// True when blocked by the arrival-time dangerous-content gate.
+    pub blocked: bool,
+}
+
+/// One manifest entry shown at review time.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ManifestEntryView {
+    /// Manifest index.
+    pub index: u32,
+    /// Relative path.
+    pub relative_path: String,
+    /// True for directories.
+    pub is_dir: bool,
+    /// File size in bytes (0 for directories).
+    pub size: u64,
+    /// Extension-based category key.
+    pub category: String,
+    /// Advisory MIME type.
+    pub mime: String,
+    /// True when the entry looks dangerous by extension or sender hints.
+    pub dangerous: bool,
+}
+
+/// Category summary chip.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CategoryCount {
+    /// Category key.
+    pub category: String,
+    /// Human folder name.
+    pub category_dir: String,
+    /// Number of files.
+    pub files: u32,
+    /// Bytes in that category.
+    pub bytes: u64,
+}
+
+/// Manifest preview for the consent screen.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ManifestView {
+    /// Number of files.
+    pub total_files: u32,
+    /// Number of directories.
+    pub total_dirs: u32,
+    /// Total payload bytes.
+    pub total_bytes: u64,
+    /// Entries (capped for JSON size; the complete list is validated in core).
+    pub entries: Vec<ManifestEntryView>,
+    /// True when at least one entry carries danger flags.
+    pub dangerous: bool,
+    /// Short reason labels for the danger card (e.g. extension names).
+    pub danger_reasons: Vec<String>,
+    /// Per-category counts.
+    pub categories: Vec<CategoryCount>,
+    /// Destination hint text.
+    pub destination_hint: String,
+}
+
+/// Outgoing file summary for the sender's selection screen.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OutgoingFileView {
+    /// Display file name.
+    pub name: String,
+    /// Size in bytes.
+    pub size: u64,
+}
+
+/// A live pairing offer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OfferView {
+    /// QR pairing URI.
+    pub uri: String,
+    /// Display code as `XXXX-XXXX`.
+    pub code: String,
+    /// Milliseconds until expiry.
+    pub expires_in_ms: u64,
+    /// Host role: `receiver` or `sender`.
+    pub role: String,
+    /// TCP port of the control listener.
+    pub port: u16,
+    /// Advertised LAN hosts.
+    pub hosts: Vec<String>,
+    /// True after five failed confirmation attempts until a new offer is made.
+    pub locked: bool,
+}
+
+/// Progress view for the active or just-finished session.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProgressView {
+    /// Total bytes to transfer.
+    pub total_bytes: u64,
+    /// Bytes already verified/acknowledged.
+    pub done_bytes: u64,
+    /// Total files.
+    pub files_total: u32,
+    /// Files fully verified/published.
+    pub files_done: u32,
+    /// Smoothed bytes per second.
+    pub bytes_per_sec: u64,
+    /// Current file name.
+    pub current_file: String,
+    /// Percent complete (0-100).
+    pub percent: f64,
+}
+
+/// Terminal outcome shown on the completion/failure screen.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResultView {
+    /// `completed` | `declined` | `cancelled` | `failed`.
+    pub kind: String,
+    /// Short headline.
+    pub title: String,
+    /// Body copy.
+    pub message: String,
+    /// Post-auth reason code, when any.
+    pub reason: Option<u32>,
+    /// Files received/published (receiver).
+    pub files: Vec<SavedFileView>,
+    /// Files delivered/verified.
+    pub files_delivered: u64,
+    /// Bytes delivered/verified.
+    pub bytes_delivered: u64,
+}
+
+/// A discovered Liora peer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PeerView {
+    /// Rotating discovery ID.
+    pub id: String,
+    /// Sanitized alias.
+    pub name: String,
+    /// `available` | `pairing` | `sending` | `receiving`.
+    pub role: String,
+    /// Open offer flag.
+    pub offer: bool,
+    /// True when this peer is advertising an open pairing offer.
+    pub can_pair: bool,
+    /// Capability mask.
+    pub caps: u32,
+    /// Control port.
+    pub port: u16,
+    /// Candidate IPv4 addresses (strings).
+    pub addresses: Vec<String>,
+    /// Seconds since last response.
+    pub age_secs: u64,
+}
+
+/// One LAN Radar host.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RadarHostView {
+    /// IPv4 address.
+    pub ip: String,
+    /// Open probe ports.
+    pub open_ports: Vec<u16>,
+    /// Hint labels.
+    pub hints: Vec<String>,
+}
+
+/// Radar state view.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RadarView {
+    /// True while a scan runs.
+    pub scanning: bool,
+    /// Interface name.
+    pub iface: String,
+    /// CIDR label.
+    pub cidr: String,
+    /// Candidate count.
+    pub total: usize,
+    /// Probed count.
+    pub probed: usize,
+    /// Reachable hosts.
+    pub hosts: Vec<RadarHostView>,
+    /// Optional diagnostic message.
+    pub error: Option<String>,
+}
+
+/// Complete engine snapshot polled by the UI.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// Machine phase: `idle`, `offer`, `connecting`, `awaiting_manifest`,
+    /// `manifest_review`, `waiting_accept`, `preparing`, `transferring`,
+    /// `paused`, `completed`, `declined`, `cancelled`, `failed`.
+    pub phase: String,
+    /// Local device alias.
+    pub local_alias: String,
+    /// Local role in the current offer/session (`sender`/`receiver`/empty).
+    pub local_role: String,
+    /// Peer alias when known.
+    pub peer_alias: Option<String>,
+    /// Verification phrase.
+    pub phrase: Option<String>,
+    /// Pairing mode (`qr`/`code`).
+    pub mode: Option<String>,
+    /// Open offer, if any.
+    pub offer: Option<OfferView>,
+    /// Manifest review view, when received.
+    pub manifest: Option<ManifestView>,
+    /// Live progress, when a session exists.
+    pub progress: Option<ProgressView>,
+    /// Terminal result after completion/decline/cancel/failure.
+    pub result: Option<ResultView>,
+    /// Generic error message.
+    pub error: Option<String>,
+    /// Discovered peers.
+    pub peers: Vec<PeerView>,
+    /// Radar state.
+    pub radar: RadarView,
+    /// Short session id (first 8 hex chars).
+    pub session_id_short: Option<String>,
+    /// Download root directory (receiver destination base).
+    pub download_root: String,
+    /// True when the active pairing offer has been locked after five failures.
+    pub offer_locked: bool,
+    /// Whether this device is currently advertising discoverability.
+    pub discoverable: bool,
+    /// Files chosen for the next outgoing transfer.
+    pub outgoing: Vec<OutgoingFileView>,
+    /// Total bytes of outgoing files.
+    pub outgoing_bytes: u64,
+}

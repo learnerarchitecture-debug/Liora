@@ -1,9 +1,18 @@
 //! # liora-core
 //!
-//! Facade: sessions, orchestration, state machines, and view models for Liora.
-//!
-//! Normative sources: docs 04 (system architecture) and 06 §9 (session state machine).
-//! Phase 0 scaffold: module structure only — no logic yet. Implementation follows
-//! doc 00 Phase 1 and the Definition of Done in doc 11 §1.2.
+//! Session engine for Liora: identity, pairing offers, QR/CODE handshakes,
+//! manifest review, authenticated encrypted transfer, storage publish, LAN
+//! discovery, Radar scans, and the snapshot view model shared with the FFI
+//! and desktop UI layers.
 
 #![forbid(unsafe_code)]
+
+pub mod engine;
+pub mod handshake;
+pub mod identity;
+pub mod model;
+pub mod tlsconn;
+mod workers;
+
+pub use engine::{Engine, EngineConfig};
+pub use model::Snapshot;

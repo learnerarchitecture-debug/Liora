@@ -7,3 +7,7 @@ authors.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 # license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[dependencies]
+if-addrs = "0.16"
+getrandom = "0.3"
