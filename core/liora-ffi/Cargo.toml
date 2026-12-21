@@ -1,12 +1,17 @@
 [package]
 name = "liora-ffi"
-description = "flutter_rust_bridge bindings exposing liora-core to the Android Flutter UI."
+description = "Stable C ABI exposing the liora-core engine to the Flutter UI (loaded as libliora_ffi)."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 # license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+[lib]
+# cdylib -> libliora_ffi.so/.dll for the Flutter FFI transport; rlib so the
+# crate can still be built/tested as a Rust dependency.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 liora-core = { path = "../liora-core" }
