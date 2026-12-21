@@ -1,6 +1,6 @@
-# Liora brand tokens — dark theme subset.
-# Generated from brand/tokens.json (v1.0.0). Keep values in sync with that file.
-# ignore_for_file: constant_identifier_names
+// Liora brand tokens — dark theme subset.
+// Generated from brand/tokens.json (v1.0.0). Keep values in sync with that file.
+// ignore_for_file: constant_identifier_names
 
 import 'package:flutter/painting.dart';
 

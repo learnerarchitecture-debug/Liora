@@ -101,7 +101,7 @@ class _CodeEntrySheetState extends State<_CodeEntrySheet> {
                   color: LioraColors.iris500.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: const Icon(Icons.keypad_rounded, color: LioraColors.iris400, size: 22),
+                child: const Icon(Icons.dialpad_rounded, color: LioraColors.iris400, size: 22),
               ),
               const SizedBox(width: 12),
               Expanded(

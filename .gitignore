@@ -16,6 +16,9 @@ android/android/app/release/
 *.jks
 *.keystore
 
+# Rust FFI native libs for Android — reproducible via android/tool/build_native.ps1
+android/android/app/src/main/jniLibs/
+
 # Brand tooling (reproducible generators; node_modules never committed)
 brand/tools/node_modules/
 
@@ -28,3 +31,6 @@ Thumbs.db
 # Build outputs staged for signing (created by ci/ release jobs, never committed)
 dist/
 out/
+
+# Transient build/analysis logs
+*.log

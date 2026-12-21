@@ -44,35 +44,111 @@ import java.util.concurrent.Executors
  */
 class MainActivity : FlutterActivity() {
     private val importExecutor = Executors.newSingleThreadExecutor()
+    private val cacheExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method != "importFiles") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
                 val payload = call.arguments as? String
-                if (payload == null) {
-                    result.error("INVALID_ARGS", "importFiles expects a JSON string", null)
-                    return@setMethodCallHandler
-                }
-                importExecutor.execute {
-                    try {
-                        val response = importFiles(payload)
-                        runOnUiThread { result.success(response) }
-                    } catch (t: Throwable) {
-                        runOnUiThread {
-                            result.error("IMPORT_FAILED", t.message ?: "Import failed", null)
+                when (call.method) {
+                    "importFiles" ->
+                        if (payload == null) {
+                            result.error("INVALID_ARGS", "importFiles expects a JSON string", null)
+                        } else {
+                            dispatch(result, importExecutor, "IMPORT_FAILED") { importFiles(payload) }
                         }
-                    }
+                    "cacheFiles" ->
+                        if (payload == null) {
+                            result.error("INVALID_ARGS", "cacheFiles expects a JSON string", null)
+                        } else {
+                            dispatch(result, cacheExecutor, "CACHE_FAILED") { cacheFiles(payload) }
+                        }
+                    else -> result.notImplemented()
                 }
             }
     }
 
+    private fun dispatch(
+        result: MethodChannel.Result,
+        executor: java.util.concurrent.Executor,
+        errorCode: String,
+        block: () -> String,
+    ) {
+        executor.execute {
+            try {
+                val response = block()
+                runOnUiThread { result.success(response) }
+            } catch (t: Throwable) {
+                runOnUiThread { result.error(errorCode, t.message ?: "Operation failed", null) }
+            }
+        }
+    }
+
+    /**
+     * Copy picked files (SAF `content://` URIs or plain paths) into a private
+     * outbox so the Rust engine — which reads real filesystem paths — can send
+     * them. Streams in 64 KiB chunks; never loads a whole file into memory.
+     *
+     * Args   : JSON string array of `{ "uri": "...", "name": "photo.jpg" }`.
+     * Result : JSON string `{ "files": [{"path","name","size"}...], "failed": [name...] }`.
+     */
+    private fun cacheFiles(payload: String): String {
+        val items = JSONArray(payload)
+        val outDir = File(applicationCacheDir, "liora_outbox").apply { mkdirs() }
+        val resolver = applicationContext.contentResolver
+        val files = JSONArray()
+        val failed = JSONArray()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val uriStr = item.optString("uri", "").trim()
+            val requested = item.optString("name", "").trim()
+            if (uriStr.isEmpty()) {
+                if (requested.isNotEmpty()) failed.put(requested)
+                continue
+            }
+            try {
+                val safeName = sanitizeFileName(requested).ifEmpty { "file_$i" }
+                val target = uniqueFile(outDir, safeName)
+                val input: InputStream = if (uriStr.startsWith("content://") || uriStr.startsWith("file://")) {
+                    resolver.openInputStream(Uri.parse(uriStr))
+                        ?: throw IllegalStateException("Cannot open $uriStr")
+                } else {
+                    FileInputStream(uriStr)
+                }
+                input.use { ins ->
+                    FileOutputStream(target).use { outs -> copyStream(ins, outs) }
+                }
+                files.put(
+                    JSONObject()
+                        .put("path", target.absolutePath)
+                        .put("name", target.name)
+                        .put("size", target.length())
+                )
+            } catch (t: Throwable) {
+                failed.put(requested.ifEmpty { uriStr })
+            }
+        }
+        return JSONObject().put("files", files).put("failed", failed).toString()
+    }
+
+    /** First non-colliding file in [dir] for [name] ("name", "name (1)", ...). */
+    private fun uniqueFile(dir: File, name: String): File {
+        if (!File(dir, name).exists()) return File(dir, name)
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var index = 1
+        while (true) {
+            val candidate = File(dir, "$stem ($index)$ext")
+            if (!candidate.exists()) return candidate
+            index++
+        }
+    }
+
     override fun onDestroy() {
         importExecutor.shutdown()
+        cacheExecutor.shutdown()
         super.onDestroy()
     }
 
