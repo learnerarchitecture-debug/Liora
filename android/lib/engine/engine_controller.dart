@@ -1,0 +1,538 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../platform/media_import.dart';
+import 'demo_transport.dart';
+import 'models.dart';
+import 'transport.dart';
+
+enum EngineStatus { loading, ready, unavailable }
+
+/// A file picked by the user on this device. [path] is the cached/local path
+/// handed to the engine via `add_outgoing`.
+@immutable
+class PickedFile {
+  const PickedFile({required this.path, required this.name, required this.size});
+
+  final String path;
+  final String name;
+  final int size;
+}
+
+enum ImportPhase { none, importing, done, fallback }
+
+@immutable
+class ImportStatus {
+  const ImportStatus({
+    this.phase = ImportPhase.none,
+    this.imported = 0,
+    this.failed = const <String>[],
+    this.saved = const <ImportedFile>[],
+    this.message,
+    this.key,
+  });
+
+  final ImportPhase phase;
+  final int imported;
+  final List<String> failed;
+  final List<ImportedFile> saved;
+  final String? message;
+  final String? key;
+}
+
+/// Owns the native engine (or the preview stand-in), polls its snapshot every
+/// 250 ms while the app is in the foreground, sends JSON commands, and runs
+/// the Android MediaStore import when a receive completes.
+class EngineController extends ChangeNotifier with WidgetsBindingObserver {
+  EngineController();
+
+  static const Duration pollInterval = Duration(milliseconds: 250);
+
+  EngineStatus _status = EngineStatus.loading;
+  String? _engineError;
+  String? _engineDetail;
+  bool _demo = false;
+  bool _disposed = false;
+  bool _observerAdded = false;
+  AppLifecycleState _lifecycle = AppLifecycleState.resumed;
+  int _attempt = 0;
+
+  LioraSnapshot _snapshot = LioraSnapshot.empty();
+  ImportStatus _import = const ImportStatus();
+  final List<PickedFile> _picked = <PickedFile>[];
+  String _alias = 'Android';
+  String _prefsPath = '';
+  String _expectedDownloadRoot = '';
+
+  EngineTransport? _transport;
+  Timer? _pollTimer;
+  String? _lastRaw;
+  int _importSeq = 0;
+
+  EngineStatus get status => _status;
+  String? get engineError => _engineError;
+  String? get engineDetail => _engineDetail;
+  bool get demoMode => _demo;
+  LioraSnapshot get snapshot => _snapshot;
+  ImportStatus get importStatus => _import;
+  List<PickedFile> get pickedFiles => List<PickedFile>.unmodifiable(_picked);
+  String get expectedDownloadRoot => _expectedDownloadRoot;
+
+  /// Alias currently shown in the UI (engine value once running, local
+  /// preference otherwise).
+  String get localAlias {
+    final fromEngine = _snapshot.localAlias.trim();
+    return fromEngine.isNotEmpty ? fromEngine : _alias;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle
+  // ---------------------------------------------------------------------------
+
+  Future<void> init() async {
+    if (!_observerAdded) {
+      WidgetsBinding.instance.addObserver(this);
+      _observerAdded = true;
+    }
+    await _loadPrefs();
+    await _startEngine();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycle = state;
+    if (state == AppLifecycleState.resumed) {
+      _refresh(force: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _attempt++;
+    _stopPolling();
+    if (_observerAdded) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observerAdded = false;
+    }
+    _transport?.dispose();
+    _transport = null;
+    super.dispose();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Preferences (alias survives restarts)
+  // ---------------------------------------------------------------------------
+
+  Directory? _supportDir;
+
+  Future<Directory?> _resolveSupportDir() async {
+    if (_supportDir != null) return _supportDir;
+    try {
+      _supportDir = await getApplicationSupportDirectory();
+    } catch (error) {
+      debugPrint('Liora: app support directory unavailable: $error');
+      _supportDir = null;
+    }
+    return _supportDir;
+  }
+
+  Future<void> _loadPrefs() async {
+    try {
+      final support = await _resolveSupportDir();
+      if (support == null) return;
+      final sep = Platform.pathSeparator;
+      _prefsPath = '${support.path}${sep}liora_prefs.json';
+      final expectedRoot = '${support.path}${sep}liora${sep}inbox';
+      if (_expectedDownloadRoot.isEmpty) _expectedDownloadRoot = expectedRoot;
+      final file = File(_prefsPath);
+      if (!file.existsSync()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map) {
+        final alias = decoded['alias'];
+        if (alias is String && alias.trim().isNotEmpty && alias.trim().runes.length <= 32) {
+          _alias = alias.trim();
+        }
+      }
+    } catch (error) {
+      debugPrint('Liora: could not read preferences: $error');
+    }
+  }
+
+  Future<void> _savePrefs() async {
+    try {
+      if (_prefsPath.isEmpty) {
+        final support = await _resolveSupportDir();
+        if (support == null) return;
+        _prefsPath = '${support.path}${Platform.pathSeparator}liora_prefs.json';
+      }
+      await File(_prefsPath).writeAsString(jsonEncode(<String, dynamic>{'alias': _alias}));
+    } catch (error) {
+      debugPrint('Liora: could not save preferences: $error');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Engine startup
+  // ---------------------------------------------------------------------------
+
+  Future<void> _startEngine() async {
+    final attempt = ++_attempt;
+    _stopPolling();
+    _status = EngineStatus.loading;
+    _notify();
+
+    String? failureMessage;
+    String? failureDetail;
+    try {
+      final support = await _resolveSupportDir();
+      if (support == null) {
+        throw EngineLoadException('App storage is unavailable on this device.');
+      }
+      final sep = Platform.pathSeparator;
+      final dataDir = Directory('${support.path}${sep}liora');
+      final inboxDir = Directory('${dataDir.path}${sep}inbox');
+      _expectedDownloadRoot = inboxDir.path;
+      await dataDir.create(recursive: true);
+      await inboxDir.create(recursive: true);
+
+      final config = <String, dynamic>{
+        'data_dir': dataDir.path,
+        'download_root': inboxDir.path,
+        'alias': _alias,
+        'discovery': true,
+        'listen_port': 0,
+        'allow_loopback_join': false,
+      };
+      final transport = FfiEngineTransport.open(jsonEncode(config));
+      if (_disposed || attempt != _attempt) {
+        transport.dispose();
+        return;
+      }
+      _transport?.dispose();
+      _transport = transport;
+      _demo = false;
+      _lastRaw = null;
+      _engineError = null;
+      _engineDetail = null;
+      _resetImport();
+      _status = EngineStatus.ready;
+      _refresh(force: true);
+      _startPolling();
+      if (_picked.isNotEmpty) {
+        // Restore the sender's selection after a retry/reload.
+        unawaited(_pushOutgoing());
+      }
+    } catch (error) {
+      if (_disposed || attempt != _attempt) return;
+      if (error is EngineLoadException) {
+        failureMessage = error.message;
+        failureDetail = error.detail;
+      } else {
+        failureMessage = 'The Liora engine could not start on this device.';
+        failureDetail = error.toString();
+      }
+      _transport?.dispose();
+      _transport = null;
+      _demo = false;
+      _lastRaw = null;
+      _snapshot = LioraSnapshot.empty(localAlias: _alias, downloadRoot: _expectedDownloadRoot);
+      _resetImport();
+      _engineError = failureMessage;
+      _engineDetail = failureDetail;
+      _status = EngineStatus.unavailable;
+      _notify();
+    }
+  }
+
+  /// Retry loading the native engine.
+  Future<void> retry() async {
+    if (_status == EngineStatus.loading) return;
+    await _startEngine();
+  }
+
+  /// Switch to the clearly-labelled, in-app preview engine (sample data only).
+  /// Useful for checking every screen when `libliora_ffi.so` is not bundled.
+  Future<void> enableDemoMode() async {
+    _attempt++;
+    _stopPolling();
+    _transport?.dispose();
+    _demo = true;
+    _engineError = null;
+    _engineDetail = null;
+    _lastRaw = null;
+    _resetImport();
+    final sep = Platform.pathSeparator;
+    final root = _expectedDownloadRoot.isNotEmpty
+        ? _expectedDownloadRoot
+        : '${Platform.isAndroid ? '/data/user/0/app.liora/files' : Directory.systemTemp.path}${sep}liora${sep}inbox';
+    _snapshot = LioraSnapshot.empty(localAlias: _alias, downloadRoot: root);
+    _transport = DemoEngine(alias: _alias, downloadRoot: root);
+    _status = EngineStatus.ready;
+    _refresh(force: true);
+    _startPolling();
+    _notify();
+  }
+
+  /// Leave preview mode and try to load the real engine again.
+  Future<void> exitDemoMode() async {
+    _demo = false;
+    _transport?.dispose();
+    _transport = null;
+    await _startEngine();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(pollInterval, (_) {
+      if (_lifecycle == AppLifecycleState.resumed) _refresh();
+    });
+  }
+
+  void _stopPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Snapshot polling
+  // ---------------------------------------------------------------------------
+
+  void _refresh({bool force = false}) {
+    final transport = _transport;
+    if (transport == null) return;
+    final String raw;
+    try {
+      raw = transport.snapshotJson();
+    } catch (error) {
+      debugPrint('Liora: snapshot failed: $error');
+      return;
+    }
+    if (!force && raw == _lastRaw) return;
+    _lastRaw = raw;
+    final LioraSnapshot next;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      next = LioraSnapshot.fromJson(decoded.map((k, v) => MapEntry(k.toString(), v)));
+    } catch (error) {
+      debugPrint('Liora: could not decode snapshot: $error');
+      return;
+    }
+    _applySnapshot(next);
+  }
+
+  void _applySnapshot(LioraSnapshot next) {
+    final previous = _snapshot;
+    _snapshot = next;
+    if (next.isIdle && (!previous.isIdle || _import.phase != ImportPhase.none || _import.key != null)) {
+      _resetImport();
+    }
+    if (next.phase == 'completed' && next.localRole == 'receiver') {
+      _maybeImport(next);
+    }
+    _notify();
+  }
+
+  /// Force an immediate snapshot refresh (pull-to-refresh, screen entry).
+  Future<String?> refreshNow() async {
+    if (_transport == null) return 'Engine unavailable.';
+    _refresh(force: true);
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Commands
+  // ---------------------------------------------------------------------------
+
+  /// Sends a JSON command to the engine. Returns `null` on `{"ok":true}` or a
+  /// human-readable error string (also refreshed into the snapshot).
+  Future<String?> command(Map<String, dynamic> cmd, {bool refresh = true}) async {
+    final transport = _transport;
+    if (transport == null) return 'Engine unavailable — retry loading the engine first.';
+    String? error;
+    try {
+      final raw = transport.commandJson(jsonEncode(cmd));
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          if (decoded['ok'] != true) {
+            final message = decoded['error'];
+            error = (message == null || message.toString().trim().isEmpty)
+                ? 'The engine rejected that request.'
+                : message.toString();
+          }
+        } else {
+          error = 'Unexpected response from the engine.';
+        }
+      } catch (_) {
+        error = 'Unexpected response from the engine.';
+      }
+    } catch (exception) {
+      error = 'Engine error: $exception';
+    }
+    if (refresh) _refresh(force: true);
+    return error;
+  }
+
+  /// Starts a fresh pairing offer. If an offer is already open it is cancelled
+  /// first so "New code" always produces fresh QR/code material.
+  Future<String?> startOffer(String role, {bool replaceExisting = false}) async {
+    if (replaceExisting) {
+      await command(<String, dynamic>{'cmd': 'cancel_offer'}, refresh: false);
+    }
+    return command(<String, dynamic>{'cmd': 'start_offer', 'role': role});
+  }
+
+  Future<String?> joinQr(String uri) => command(<String, dynamic>{'cmd': 'join_qr', 'uri': uri});
+
+  Future<String?> joinCode(String code, {required String hostRole}) =>
+      command(<String, dynamic>{'cmd': 'join_code', 'code': code, 'host_role': hostRole});
+
+  Future<String?> cancelOffer() => command(<String, dynamic>{'cmd': 'cancel_offer'});
+
+  Future<String?> cancelSession() => command(<String, dynamic>{'cmd': 'cancel_session'});
+
+  Future<String?> pauseTransfer() => command(<String, dynamic>{'cmd': 'pause_transfer'});
+
+  Future<String?> resumeTransfer() => command(<String, dynamic>{'cmd': 'resume_transfer'});
+
+  Future<String?> acceptManifest() => command(<String, dynamic>{'cmd': 'accept_manifest'});
+
+  Future<String?> declineManifest() => command(<String, dynamic>{'cmd': 'decline_manifest'});
+
+  Future<String?> dismissResult() => command(<String, dynamic>{'cmd': 'dismiss_result'});
+
+  Future<String?> radarScan() => command(<String, dynamic>{'cmd': 'radar_scan'});
+
+  // ---------------------------------------------------------------------------
+  // Outgoing selection (sender)
+  // ---------------------------------------------------------------------------
+
+  Future<String?> addPickedFiles(List<PickedFile> files) async {
+    if (files.isEmpty) return null;
+    final known = _picked.map((f) => f.path).toSet();
+    for (final file in files) {
+      if (known.add(file.path)) _picked.add(file);
+    }
+    _notify();
+    return _pushOutgoing();
+  }
+
+  Future<String?> removeOutgoingAt(int index, String name) async {
+    var localIndex = _picked.indexWhere((f) => f.name == name);
+    if (localIndex < 0) localIndex = index;
+    if (localIndex >= 0 && localIndex < _picked.length) _picked.removeAt(localIndex);
+    _notify();
+    if (_picked.isEmpty) return clearOutgoing();
+    return _pushOutgoing();
+  }
+
+  Future<String?> clearOutgoing() async {
+    _picked.clear();
+    _notify();
+    return command(<String, dynamic>{'cmd': 'clear_outgoing'});
+  }
+
+  Future<String?> _pushOutgoing() => command(<String, dynamic>{
+        'cmd': 'add_outgoing',
+        'paths': _picked.map((f) => f.path).toList(growable: false),
+      });
+
+  // ---------------------------------------------------------------------------
+  // Alias
+  // ---------------------------------------------------------------------------
+
+  Future<String?> setAlias(String raw) async {
+    final alias = raw.trim();
+    if (alias.isEmpty) return 'Alias cannot be empty.';
+    if (alias.runes.length > 32) return 'Alias must be 32 characters or fewer.';
+    if (_transport == null) {
+      // Remember it for the next engine start; UI updates immediately.
+      _alias = alias;
+      _snapshot = LioraSnapshot.empty(localAlias: alias, downloadRoot: _expectedDownloadRoot);
+      await _savePrefs();
+      _notify();
+      return null;
+    }
+    final error = await command(<String, dynamic>{'cmd': 'set_alias', 'alias': alias});
+    if (error == null) {
+      _alias = alias;
+      await _savePrefs();
+      _notify();
+    }
+    return error;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Android Downloads import after a completed receive
+  // ---------------------------------------------------------------------------
+
+  void _resetImport() {
+    _importSeq++;
+    _import = const ImportStatus();
+  }
+
+  void _maybeImport(LioraSnapshot snap) {
+    final result = snap.result;
+    if (result == null) return;
+    final files = result.files;
+    final first = files.isEmpty ? '' : files.first.finalPath;
+    final last = files.isEmpty ? '' : files.last.finalPath;
+    final key = '${snap.sessionIdShort ?? ''}|${result.kind}|${result.filesDelivered}|${files.length}|$first|$last';
+    if (_import.key == key) return;
+
+    final items = <Map<String, dynamic>>[];
+    for (final file in files) {
+      if (file.blocked || file.finalPath.trim().isEmpty) continue;
+      items.add(<String, dynamic>{
+        'final_path': file.finalPath,
+        'name': file.name,
+        'relative_path': file.relativePath,
+        'category_dir': file.categoryDir,
+        'mime': file.mime,
+      });
+    }
+    if (items.isEmpty) {
+      _import = ImportStatus(phase: ImportPhase.none, key: key);
+      return;
+    }
+    if (_demo) {
+      _import = ImportStatus(
+        phase: ImportPhase.fallback,
+        key: key,
+        message: 'Preview mode — sample files are not written to disk.',
+      );
+      return;
+    }
+    final seq = ++_importSeq;
+    _import = ImportStatus(phase: ImportPhase.importing, key: key);
+    unawaited(_runImport(seq, key, items));
+  }
+
+  Future<void> _runImport(int seq, String key, List<Map<String, dynamic>> items) async {
+    final outcome = await MediaImporter.importFiles(items);
+    if (_disposed || seq != _importSeq) return;
+    if (outcome.channelFailed) {
+      _import = ImportStatus(phase: ImportPhase.fallback, key: key, message: outcome.channelError);
+    } else {
+      _import = ImportStatus(
+        phase: ImportPhase.done,
+        key: key,
+        imported: outcome.imported,
+        failed: outcome.failed,
+        saved: outcome.saved,
+      );
+    }
+    _notify();
+  }
+}

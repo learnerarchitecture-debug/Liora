@@ -1,5 +1,301 @@
 package app.liora
 
+import android.Manifest
+import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity()
+/**
+ * Hosts the Flutter UI and the `app.liora/media` MethodChannel used to publish
+ * received files into the public Downloads folder.
+ *
+ * Channel contract
+ * ----------------
+ * Method : `importFiles`
+ * Args   : a JSON **string** encoding an array of objects:
+ *          `{ "final_path": "...", "name": "report.pdf", "relative_path": "docs/report.pdf",
+ *             "category_dir": "Documents", "mime": "application/pdf" }`
+ * Result : a JSON **string** (on success):
+ *          `{ "imported": <int>, "failed": [<name>, ...], "saved": [{"name": "...", "location": "Download/Liora/..."}] }`
+ * Errors : `INVALID_ARGS` (argument was not a String), `IMPORT_FAILED` (unexpected failure).
+ *
+ * Destination layout (public Downloads):
+ *   API 29+ : MediaStore.Downloads, RELATIVE_PATH = Download/Liora/<category_dir>/<parent dirs of relative_path>/
+ *   API <29 : Environment.getExternalStoragePublicDirectory(DIRECTORY_DOWNLOADS)/Liora/<category_dir>/<parent dirs>/
+ *             (requires WRITE_EXTERNAL_STORAGE, declared with maxSdkVersion="28")
+ *
+ * Name collisions inside the same folder are resolved with " (1)", " (2)", ... before writing.
+ * The copy runs on a background executor in 64 KiB chunks and never loads a whole file into memory.
+ */
+class MainActivity : FlutterActivity() {
+    private val importExecutor = Executors.newSingleThreadExecutor()
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "importFiles") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val payload = call.arguments as? String
+                if (payload == null) {
+                    result.error("INVALID_ARGS", "importFiles expects a JSON string", null)
+                    return@setMethodCallHandler
+                }
+                importExecutor.execute {
+                    try {
+                        val response = importFiles(payload)
+                        runOnUiThread { result.success(response) }
+                    } catch (t: Throwable) {
+                        runOnUiThread {
+                            result.error("IMPORT_FAILED", t.message ?: "Import failed", null)
+                        }
+                    }
+                }
+            }
+    }
+
+    override fun onDestroy() {
+        importExecutor.shutdown()
+        super.onDestroy()
+    }
+
+    private fun importFiles(payload: String): String {
+        val items = JSONArray(payload)
+        val failed = JSONArray()
+        val saved = JSONArray()
+        var imported = 0
+
+        // Existing display names (lower-cased) per target relative directory.
+        val namesByDir = HashMap<String, MutableSet<String>>()
+
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val rawName = item.optString("name", "").trim()
+            val finalPath = item.optString("final_path", "").trim()
+            val fallbackName = if (finalPath.isNotEmpty()) File(finalPath).name else "file"
+            val logName = rawName.ifEmpty { fallbackName }
+            try {
+                val source = File(finalPath)
+                if (finalPath.isEmpty() || !source.isFile || !source.canRead()) {
+                    failed.put(logName)
+                    continue
+                }
+                val requestedName = sanitizeFileName(rawName.ifEmpty { fallbackName }).ifEmpty { "file" }
+
+                val categoryDir = sanitizeSegment(item.optString("category_dir", "")).ifEmpty { "Other" }
+                val parentDirs = sanitizeParentDirs(item.optString("relative_path", ""))
+                val subDir = buildString {
+                    append("Liora/")
+                    append(categoryDir)
+                    if (parentDirs.isNotEmpty()) {
+                        append("/")
+                        append(parentDirs)
+                    }
+                }
+                val mime = item.optString("mime", "").ifBlank { "application/octet-stream" }
+
+                val savedName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    saveViaMediaStore(source, requestedName, subDir, mime, namesByDir)
+                } else {
+                    saveLegacy(source, requestedName, subDir, mime, namesByDir)
+                }
+                imported++
+                saved.put(
+                    JSONObject()
+                        .put("name", savedName)
+                        .put("location", "${Environment.DIRECTORY_DOWNLOADS}/$subDir/$savedName")
+                )
+            } catch (t: Throwable) {
+                failed.put(logName)
+            }
+        }
+
+        return JSONObject()
+            .put("imported", imported)
+            .put("failed", failed)
+            .put("saved", saved)
+            .toString()
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.Q)
+    private fun saveViaMediaStore(
+        source: File,
+        requestedName: String,
+        subDir: String,
+        mime: String,
+        namesByDir: MutableMap<String, MutableSet<String>>,
+    ): String {
+        val resolver = applicationContext.contentResolver
+        // MediaStore stores RELATIVE_PATH with a trailing slash.
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$subDir/"
+        val existing = namesByDir.getOrPut(relativePath) {
+            val names = HashSet<String>()
+            try {
+                resolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                    "${MediaStore.Downloads.RELATIVE_PATH} = ?",
+                    arrayOf(relativePath),
+                    null,
+                )?.use { cursor ->
+                    val idx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        while (cursor.moveToNext()) {
+                            cursor.getString(idx)?.let { names.add(it.lowercase()) }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Querying existing names is best-effort; local dedupe still applies.
+            }
+            names
+        }
+
+        val displayName = uniqueName(requestedName, existing)
+        existing.add(displayName.lowercase())
+
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val uri: Uri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("MediaStore insert returned null")
+        try {
+            val output = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Cannot open MediaStore output stream")
+            output.use { out ->
+                FileInputStream(source).use { input -> copyStream(input, out) }
+            }
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            return displayName
+        } catch (t: Throwable) {
+            existing.remove(displayName.lowercase())
+            try {
+                resolver.delete(uri, null, null)
+            } catch (_: Throwable) {
+            }
+            throw t
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun saveLegacy(
+        source: File,
+        requestedName: String,
+        subDir: String,
+        mime: String,
+        namesByDir: MutableMap<String, MutableSet<String>>,
+    ): String {
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Storage permission not granted")
+        }
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val dir = File(downloads, subDir)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IllegalStateException("Cannot create ${dir.absolutePath}")
+        }
+        val existing = namesByDir.getOrPut(dir.absolutePath) {
+            dir.listFiles()?.mapTo(HashSet()) { it.name.lowercase() } ?: HashSet()
+        }
+        val displayName = uniqueName(requestedName, existing)
+        existing.add(displayName.lowercase())
+        val target = File(dir, displayName)
+        try {
+            FileOutputStream(target).use { out ->
+                FileInputStream(source).use { input -> copyStream(input, out) }
+            }
+        } catch (t: Throwable) {
+            existing.remove(displayName.lowercase())
+            try {
+                target.delete()
+            } catch (_: Throwable) {
+            }
+            throw t
+        }
+        try {
+            MediaScannerConnection.scanFile(
+                applicationContext,
+                arrayOf(target.absolutePath),
+                arrayOf(mime),
+                null,
+            )
+        } catch (_: Throwable) {
+        }
+        return displayName
+    }
+
+    private fun copyStream(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            output.write(buffer, 0, read)
+        }
+        output.flush()
+    }
+
+    private fun uniqueName(requestedName: String, existingLower: Set<String>): String {
+        if (requestedName.lowercase() !in existingLower) return requestedName
+        val dot = requestedName.lastIndexOf('.')
+        val stem = if (dot > 0) requestedName.substring(0, dot) else requestedName
+        val ext = if (dot > 0) requestedName.substring(dot) else ""
+        var index = 1
+        while (true) {
+            val candidate = "$stem ($index)$ext"
+            if (candidate.lowercase() !in existingLower) return candidate
+            index++
+        }
+    }
+
+    /** Keeps the user-visible name (including Unicode) but removes path separators and control characters. */
+    private fun sanitizeFileName(name: String): String {
+        val cleaned = name
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim()
+            .trimEnd('.')
+            .take(180)
+            .trim()
+        return if (cleaned == "." || cleaned == "..") "" else cleaned
+    }
+
+    private fun sanitizeSegment(segment: String): String {
+        val cleaned = sanitizeFileName(segment).trimStart('.')
+        return if (cleaned.length > 64) cleaned.take(64).trim() else cleaned
+    }
+
+    /** Parent directories of `relativePath` (everything except the file name), each sanitized. */
+    private fun sanitizeParentDirs(relativePath: String): String {
+        val parts = relativePath.split('/', '\\')
+        if (parts.size <= 1) return ""
+        val dirs = parts.dropLast(1)
+            .map { sanitizeSegment(it) }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .take(12)
+        return dirs.joinToString("/")
+    }
+
+    companion object {
+        private const val MEDIA_CHANNEL = "app.liora/media"
+    }
+}
