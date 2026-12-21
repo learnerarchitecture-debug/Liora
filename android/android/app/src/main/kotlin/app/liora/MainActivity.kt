@@ -95,7 +95,7 @@ class MainActivity : FlutterActivity() {
      */
     private fun cacheFiles(payload: String): String {
         val items = JSONArray(payload)
-        val outDir = File(applicationCacheDir, "liora_outbox").apply { mkdirs() }
+        val outDir = File(applicationContext.cacheDir, "liora_outbox").apply { mkdirs() }
         val resolver = applicationContext.contentResolver
         val files = JSONArray()
         val failed = JSONArray()
