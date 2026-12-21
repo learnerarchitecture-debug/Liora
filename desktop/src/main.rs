@@ -1,16 +1,57 @@
-//! # liora-desktop
+//! Liora for Windows — native desktop app (Rust + egui/eframe on wgpu).
 //!
-//! Native Rust desktop application for Windows and Linux (egui/eframe on wgpu,
-//! per ADR-0002 in liora/docs/13_RISKS_AND_DECISIONS.md). UI shells only: protocol,
-//! crypto, storage, and transfer decisions live in `liora-core` (doc 04 §1).
-//!
-//! Phase 0 scaffold: placeholder entry point. Phase 4 builds the real UI per
-//! liora/docs/03_UX_UI_SPECIFICATION.md §7 (desktop interaction details).
+//! Private LAN file transfer: no account, no cloud, no tracking, no WebView.
+//! The UI talks to `liora-core` only through its frozen JSON contract.
 
-#![forbid(unsafe_code)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-fn main() {
-    println!(
-        "liora-desktop Phase 0 scaffold — see liora/docs/03_UX_UI_SPECIFICATION.md §7 for the desktop UI spec."
-    );
+mod app;
+mod engine;
+mod model;
+mod screens;
+mod theme;
+mod ui;
+
+use eframe::egui;
+
+/// App icon embedded from the brand export at compile time.
+const APP_ICON_PNG: &[u8] = include_bytes!("../../brand/exports/png/liora-app-icon-512.png");
+
+fn load_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(APP_ICON_PNG).unwrap_or_default()
+}
+
+fn main() -> eframe::Result {
+    let data_dir = engine::default_data_dir();
+    let download_root = engine::default_download_root();
+    let alias = engine::default_alias();
+
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Liora")
+        .with_app_id("com.ayushgupta.liora")
+        .with_inner_size([1100.0, 760.0])
+        .with_min_inner_size([900.0, 640.0])
+        .with_resizable(true)
+        .with_icon(load_icon());
+
+    let options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        centered: true,
+        persist_window: false,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Liora",
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(app::LioraApp::new(
+                cc,
+                data_dir,
+                download_root,
+                alias,
+            )))
+        }),
+    )
 }
