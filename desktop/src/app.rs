@@ -106,7 +106,7 @@ pub struct LioraApp {
 
 impl LioraApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, download_root: PathBuf, alias: String) -> Self {
-        theme::install(&cc.egui_ctx);
+        install(&cc.egui_ctx);
         let engine = EngineHandle::new(data_dir, download_root, alias.clone());
         let snap = engine.snapshot().unwrap_or_default();
         let alias_input = if snap.local_alias.trim().is_empty() {
@@ -809,7 +809,7 @@ impl eframe::App for LioraApp {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect()
         });
         if !dropped.is_empty() {

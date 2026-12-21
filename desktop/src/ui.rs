@@ -10,6 +10,9 @@ use eframe::egui::{
 use qrcode::Color as QrModule;
 
 use crate::theme::*;
+// Re-export `tint` so other modules can call `ui::tint(..)`. A plain glob
+// import is private to this module and would not be reachable through `ui::`.
+pub use crate::theme::tint;
 
 // ---------------------------------------------------------------------------
 // Formatting
@@ -262,7 +265,7 @@ pub fn paint_mark(painter: &egui::Painter, rect: Rect, glow: bool) {
     arc(112.0, -112.0, 0.46, 1.0);
 
     // Round caps.
-    for (deg, t) in [(68.0, 0.0), (292.0, 0.46), (112.0, 0.46), (-112.0, 1.0)] {
+    for (deg, t) in [(68.0_f32, 0.0), (292.0, 0.46), (112.0, 0.46), (-112.0, 1.0)] {
         let a = deg.to_radians();
         let p = pos2(center.x + radius * a.cos(), center.y - radius * a.sin());
         painter.circle_filled(p, stroke_w * 0.5, beam_at(t));
@@ -652,7 +655,9 @@ pub fn banner(ui: &mut Ui, kind: BannerKind, title: &str, body: &str) {
                     if !body.is_empty() {
                         ui.add(
                             egui::Label::new(
-                                RichText::new(clean_text(body)).font(body(13.5)).color(TEXT),
+                                RichText::new(clean_text(body))
+                                    .font(crate::theme::body(13.5))
+                                    .color(TEXT),
                             )
                             .wrap(),
                         );
@@ -791,7 +796,7 @@ pub fn countdown_ring(ui: &mut Ui, remaining_ms: u64, total_ms: u64, size: f32) 
     }
     let secs = remaining_ms.div_ceil(1000);
     ui.painter()
-        .text(c, Align2::CENTER_CENTER, format!("{secs}"), strong(size * 0.34));
+        .text(c, Align2::CENTER_CENTER, format!("{secs}"), strong(size * 0.34), color);
 }
 
 /// Simple gradient progress bar with track.
@@ -901,7 +906,12 @@ pub fn empty_state(ui: &mut Ui, title: &str, body: &str) {
         ui.label(RichText::new(title).font(heading(17.0)).color(TEXT));
         ui.add_space(2.0);
         ui.add(
-            egui::Label::new(RichText::new(body).font(body(13.5)).color(TEXT_SECONDARY)).wrap(),
+            egui::Label::new(
+                RichText::new(body)
+                    .font(crate::theme::body(13.5))
+                    .color(TEXT_SECONDARY),
+            )
+            .wrap(),
         );
         ui.add_space(12.0);
     });

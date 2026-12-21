@@ -148,7 +148,6 @@ pub fn install(ctx: &egui::Context) {
     style.visuals.window_fill = SURFACE;
     style.visuals.extreme_bg_color = BG;
     style.visuals.faint_bg_color = SURFACE;
-    style.visuals.code_bg_color = SURFACE;
     style.visuals.override_text_color = Some(TEXT);
     style.visuals.window_stroke = Stroke::new(1.0, BORDER);
     style.visuals.window_corner_radius = CornerRadius::same(16);

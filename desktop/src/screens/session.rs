@@ -709,10 +709,10 @@ pub fn progress_ui(app: &mut LioraApp, ui: &mut Ui) {
                     let fraction = if p.total_bytes > 0 {
                         (p.done_bytes as f32 / p.total_bytes as f32).clamp(0.0, 1.0)
                     } else {
-                        (p.percent / 100.0).clamp(0.0, 1.0)
+                        (p.percent as f32 / 100.0).clamp(0.0, 1.0)
                     };
                     let percent = if p.percent > 0.0 {
-                        p.percent.clamp(0.0, 100.0)
+                        (p.percent as f32).clamp(0.0, 100.0)
                     } else {
                         fraction * 100.0
                     };

@@ -102,9 +102,13 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                     app.snap.download_root.clone()
                 };
 
-                path_row(app, ui, "Data folder", &data_dir, &app.engine.data_dir);
+                // Clone the paths into locals: `path_row` takes `&mut LioraApp`,
+                // so borrowing `app.engine.*` inline would conflict with it.
+                let data_dir_buf = app.engine.data_dir.clone();
+                path_row(app, ui, "Data folder", &data_dir, &data_dir_buf);
                 ui.add_space(8.0);
-                path_row(app, ui, "Download folder", &download_root, &app.engine.download_root);
+                let download_root_buf = app.engine.download_root.clone();
+                path_row(app, ui, "Download folder", &download_root, &download_root_buf);
             });
 
             ui.add_space(14.0);
