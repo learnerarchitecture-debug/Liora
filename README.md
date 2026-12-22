@@ -155,7 +155,7 @@ Open [`brand/brand-board.html`](brand/brand-board.html) in any browser for the o
 
 ## 🔨 Building from source
 
-> **Status:** the secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Building from source produces **unsigned, test-only** artifacts; the core test suite (91 tests, including end-to-end loopback transfers) passes. Signing, the independent security review, and CI hardening land before v1.0.
+> **Status:** the secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Building from source produces **unsigned, test-only** artifacts; the core test suite (98 tests, including end-to-end loopback transfers) passes. Signing, the independent security review, and CI hardening land before v1.0.
 
 Planned layout (see [doc 04 §2](docs/04_SYSTEM_ARCHITECTURE.md)):
 
@@ -175,7 +175,7 @@ liora/
 Toolchain baseline (pinned per [doc 12 §2](docs/12_BUILD_RELEASE_AND_SIGNING.md)): Rust stable (edition 2024, MSVC on Windows), Flutter 3.50.x stable + Dart, Android SDK API 37 + NDK r30, OpenJDK 21, VS 2022 Build Tools, CMake, Inno Setup 6, Node 22 (brand tooling).
 
 ```powershell
-# 1) Core workspace — full test suite (91 tests, incl. end-to-end loopback transfers)
+# 1) Core workspace — full test suite (98 tests, incl. end-to-end loopback transfers)
 cd core
 cargo test --workspace
 cd ..
@@ -195,6 +195,14 @@ iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-0.1.0.exe
 ```
 
 Quality gates G1–G5 (core proof → alpha installables → beta → v1.0 → Linux) and the Definition of Done are defined in [doc 11](docs/11_TEST_AND_SECURITY_VERIFICATION.md); every public release passes them.
+
+### Testing on a real LAN
+
+- Put both devices on the same Wi-Fi network or phone hotspot. Guest Wi-Fi / AP isolation blocks device-to-device traffic.
+- On Windows, allow Liora through Windows Defender Firewall when prompted (the installer also offers to add an inbound `Liora` rule for `liora-desktop.exe`; accept the UAC prompt if you want that done automatically).
+- On Android, grant camera access for QR scanning; the scanner's "Enter code instead" fallback always works with the 8-character code.
+- Start the Windows app from the Start menu (installed copy) rather than a portable/dev build if discovery is blocked by firewall policy.
+- Set `LIORA_DEBUG=1` before launching the Windows app to print protocol tracing to stderr.
 
 ---
 

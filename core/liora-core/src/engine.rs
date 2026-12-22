@@ -319,6 +319,7 @@ impl Engine {
             let handle = liora_discovery::spawn(inner.advert.clone(), inner.peers.clone());
             *inner.discovery.lock().unwrap() = Some(handle);
         }
+        inner.sync_advert();
         Ok(Engine { inner })
     }
 
@@ -474,33 +475,52 @@ impl EngineInner {
     }
 
     /// Update the discovery advertisement to match the current phase.
+    ///
+    /// While the engine runs with discovery enabled it is always either
+    /// advertising an open offer (`pairing`), an active session
+    /// (`sending`/`receiving`), or available on the LAN (`available`). Hidden
+    /// states (locked offer, or discovery disabled) advertise nothing.
     fn sync_advert(&self) {
-        let st = self.state.lock().unwrap();
-        let advert = match st.snap.phase.as_str() {
-            "offer" if !st.snap.offer_locked => Some(Advert {
-                id: self.disc_id.clone(),
-                name: st.snap.local_alias.clone(),
-                role: "pairing".into(),
-                offer: true,
-                caps: LOCAL_CAPS,
-                port: st.offer.as_ref().map(|o| o.port).unwrap_or(0),
-                addresses: self.lan_ips(),
-            }),
-            p if is_session_active(p) => Some(Advert {
-                id: self.disc_id.clone(),
-                name: st.snap.local_alias.clone(),
-                role: if st.snap.local_role == "sender" {
-                    "sending".into()
-                } else {
-                    "receiving".into()
-                },
-                offer: false,
-                caps: LOCAL_CAPS,
-                port: 0,
-                addresses: self.lan_ips(),
-            }),
-            _ => None,
+        let mut st = self.state.lock().unwrap();
+        let advert = if !self.cfg.discovery {
+            None
+        } else {
+            match st.snap.phase.as_str() {
+                "offer" if !st.snap.offer_locked => Some(Advert {
+                    id: self.disc_id.clone(),
+                    name: st.snap.local_alias.clone(),
+                    role: "pairing".into(),
+                    offer: true,
+                    caps: LOCAL_CAPS,
+                    port: st.offer.as_ref().map(|o| o.port).unwrap_or(0),
+                    addresses: self.lan_ips(),
+                }),
+                "offer" => None,
+                p if is_session_active(p) => Some(Advert {
+                    id: self.disc_id.clone(),
+                    name: st.snap.local_alias.clone(),
+                    role: if st.snap.local_role == "sender" {
+                        "sending".into()
+                    } else {
+                        "receiving".into()
+                    },
+                    offer: false,
+                    caps: LOCAL_CAPS,
+                    port: 0,
+                    addresses: self.lan_ips(),
+                }),
+                _ => Some(Advert {
+                    id: self.disc_id.clone(),
+                    name: st.snap.local_alias.clone(),
+                    role: "available".into(),
+                    offer: false,
+                    caps: LOCAL_CAPS,
+                    port: 0,
+                    addresses: self.lan_ips(),
+                }),
+            }
         };
+        st.snap.discoverable = advert.is_some();
         drop(st);
         *self.advert.lock().unwrap() = advert;
     }
@@ -804,11 +824,24 @@ impl Engine {
                 }
                 t
             } else {
-                let map = self.inner.peers.lock().unwrap();
-                map.values()
-                    .filter(|p| p.can_pair())
-                    .flat_map(|p| p.addresses.iter().map(move |a| (*a, p.port)))
-                    .collect()
+                // Discovery refreshes every 2 s and the host only advertises
+                // its pairing port once the offer is open. If the user types
+                // the code before that response arrives, give discovery a
+                // short grace period instead of failing immediately.
+                let deadline = Instant::now() + Duration::from_millis(2500);
+                loop {
+                    let found: Vec<(Ipv4Addr, u16)> = {
+                        let map = self.inner.peers.lock().unwrap();
+                        map.values()
+                            .filter(|p| p.can_pair())
+                            .flat_map(|p| p.addresses.iter().map(move |a| (*a, p.port)))
+                            .collect()
+                    };
+                    if !found.is_empty() || Instant::now() >= deadline {
+                        break found;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             };
         if targets.is_empty() {
             return Err("couldn't reach that device".into());
@@ -2719,4 +2752,49 @@ fn start_radar(inner: Arc<EngineInner>) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_cfg(tag: &str, discovery: bool) -> EngineConfig {
+        let base = std::env::temp_dir().join(format!(
+            "liora-engine-test-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        EngineConfig {
+            data_dir: base.join("data"),
+            download_root: base.join("downloads"),
+            alias: Some("Test Device".into()),
+            discovery,
+            listen_port: 0,
+            allow_loopback_join: false,
+        }
+    }
+
+    #[test]
+    fn idle_device_is_discoverable_when_discovery_is_enabled() {
+        let eng = Engine::new(temp_cfg("idle-discoverable", true)).expect("engine");
+        let snap = eng.snapshot();
+        assert_eq!(snap.phase, "idle");
+        assert!(snap.discoverable, "idle device should advertise available");
+        let advert = eng.inner.advert.lock().unwrap().clone().expect("advert");
+        assert_eq!(advert.role, "available");
+        assert!(!advert.offer);
+        assert_eq!(advert.port, 0);
+        assert!(!advert.addresses.is_empty() || liora_discovery::lan_interfaces().is_empty());
+        eng.shutdown();
+    }
+
+    #[test]
+    fn idle_device_is_hidden_when_discovery_is_disabled() {
+        let eng = Engine::new(temp_cfg("idle-hidden", false)).expect("engine");
+        let snap = eng.snapshot();
+        assert_eq!(snap.phase, "idle");
+        assert!(!snap.discoverable);
+        assert!(eng.inner.advert.lock().unwrap().is_none());
+        eng.shutdown();
+    }
 }

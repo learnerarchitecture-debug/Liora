@@ -10,3 +10,6 @@ repository.workspace = true
 
 [dependencies]
 liora-discovery = { path = "../liora-discovery" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -491,8 +491,10 @@ class _PeerCard extends StatelessWidget {
     final name = sanitizeDisplayName(peer.name).isEmpty ? 'Liora device' : sanitizeDisplayName(peer.name);
     final initials = name.characters.take(1).toString().toUpperCase();
     final roleLabel = switch (peer.role) {
-      'receiver' => 'Receiver',
-      'sender' => 'Sender',
+      'receiver' || 'receiving' => 'Receiving',
+      'sender' || 'sending' => 'Sending',
+      'pairing' => 'Pairing',
+      'available' => 'Available',
       _ => 'Liora device',
     };
     final detailParts = <String>[

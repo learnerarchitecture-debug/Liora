@@ -85,42 +85,200 @@ pub fn is_private_or_link_local(ip: Ipv4Addr) -> bool {
     ip.is_private() || (o[0] == 169 && o[1] == 254) || (o[0] == 100 && (o[1] & 0xC0) == 64) // CGNAT 100.64/10 (common on hotspot? kept for discovery only)
 }
 
+fn is_link_local_v4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 169 && o[1] == 254
+}
+
 fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
     !ip.is_loopback()
         && !ip.is_multicast()
         && !ip.is_unspecified()
         && !ip.is_broadcast()
-        && (ip.is_private() || (ip.octets()[0] == 169 && ip.octets()[1] == 254))
+        && (ip.is_private() || is_link_local_v4(ip))
+}
+
+/// True for interface names that must not be used for Liora discovery,
+/// dialing, QR endpoints, or Radar: loopback, VPN/tunnel/overlay, cellular,
+/// point-to-point, and virtual-only adapters (doc 09 §3.2).
+pub fn is_excluded_interface_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    if n.is_empty() {
+        return false;
+    }
+    if n == "lo" || n == "lo0" || n.starts_with("loopback") || n.starts_with("lo:") {
+        return true;
+    }
+    const PREFIX_EXCLUDED: &[&str] = &[
+        "tun", "tap", "wg", "ppp", "utun", "tailscale", "zt", "wireguard", "ipsec", "rmnet",
+        "ccmni", "pdp", "wwan", "cdc-wdm", "seth", "clat", "r_rmnet", "dummy",
+        "docker", "veth", "virbr", "vmnet", "vboxnet", "vethernet", "hyper-v", "virtual", "br-",
+        "p2p", "awdl", "llw", "anpi", "bluetooth", "bnep", "sit", "gre", "ip6tnl", "vti",
+        "xfrm", "nflog", "nfqueue", "ifb", "kube", "cilium", "flannel", "calico", "podman",
+        "lxc", "lxd", "nordlynx", "mullvad", "proton", "gif", "erspan", "mpls", "vpn", "tunnel",
+    ];
+    if PREFIX_EXCLUDED.iter().any(|p| n.starts_with(p)) {
+        return true;
+    }
+    const CONTAINS_EXCLUDED: &[&str] = &[
+        "rmnet",
+        "tailscale",
+        "wireguard",
+        "vethernet",
+        "hyper-v",
+        "vmware",
+        "virtualbox",
+        "vbox",
+        "docker",
+        "loopback",
+        "pseudo",
+        "vpn",
+        "tunnel",
+        "cellular",
+        "wsl",
+    ];
+    CONTAINS_EXCLUDED.iter().any(|p| n.contains(p))
+}
+
+fn is_wifi_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    let ap_hotspot = n
+        .strip_prefix("ap")
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+    n == "wi-fi"
+        || n.starts_with("wi-fi")
+        || n.starts_with("wifi")
+        || n.starts_with("wlan")
+        || n.starts_with("wl")
+        || n.starts_with("swlan")
+        || n.starts_with("softap")
+        || ap_hotspot
+}
+
+fn is_hotspot_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n.starts_with("swlan")
+        || n.starts_with("softap")
+        || n.strip_prefix("ap")
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn is_ethernet_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n.starts_with("ethernet")
+        || n.starts_with("eth")
+        || n.starts_with("en")
+        || n.starts_with("em")
+        || n.starts_with("lan")
+        || n.starts_with("rndis")
+        || n.starts_with("usb")
+        || n.starts_with("local area connection")
+}
+
+/// Lower is preferred: real private Wi-Fi/Ethernet first, other private
+/// interfaces next, link-local fallbacks last.
+fn interface_priority(name: &str, ip: Ipv4Addr) -> u8 {
+    if is_link_local_v4(ip) {
+        return 4;
+    }
+    if is_hotspot_name(name) {
+        return 1;
+    }
+    if is_wifi_name(name) {
+        return 0;
+    }
+    if is_ethernet_name(name) {
+        return 1;
+    }
+    2
+}
+
+#[derive(Clone, Debug)]
+struct IfaceCandidate {
+    name: String,
+    ip: Ipv4Addr,
+    netmask: Ipv4Addr,
+    oper_up: bool,
+    is_p2p: bool,
+    is_loopback: bool,
+}
+
+fn select_lan_interfaces(candidates: Vec<IfaceCandidate>) -> Vec<NetInterface> {
+    let mut private = Vec::new();
+    let mut link_local = Vec::new();
+    for c in candidates {
+        if c.is_loopback || !c.oper_up || c.is_p2p {
+            continue;
+        }
+        if is_excluded_interface_name(&c.name) {
+            continue;
+        }
+        if !is_usable_lan_ipv4(c.ip) {
+            continue;
+        }
+        let prefix = u32::from(c.netmask).leading_ones();
+        if !(8..=30).contains(&prefix) {
+            continue;
+        }
+        let broadcast = Ipv4Addr::from(u32::from(c.ip) | !u32::from(c.netmask));
+        let net = NetInterface {
+            name: c.name,
+            ip: c.ip,
+            netmask: c.netmask,
+            broadcast,
+        };
+        if is_link_local_v4(c.ip) {
+            link_local.push(net);
+        } else {
+            private.push(net);
+        }
+    }
+    // Prefer real private LAN interfaces; fall back to link-local only when
+    // the host has nothing else usable.
+    let mut out = if private.is_empty() {
+        link_local
+    } else {
+        private
+    };
+    out.sort_by_key(|i| {
+        (
+            interface_priority(&i.name, i.ip),
+            u32::from(i.ip),
+        )
+    });
+    out
 }
 
 /// Enumerate LAN interfaces with a usable IPv4 address (doc 09 §2.5).
-/// Loopback and non-private addresses are excluded.
+///
+/// Loopback, VPN/tunnel/overlay, cellular, virtual-only, point-to-point and
+/// non-private addresses are excluded. Private LAN interfaces are preferred
+/// (Wi-Fi/Ethernet first) and link-local adapters are only returned when no
+/// private LAN interface exists.
 pub fn lan_interfaces() -> Vec<NetInterface> {
-    let mut out = Vec::new();
     let Ok(ifaces) = if_addrs::get_if_addrs() else {
-        return out;
+        return Vec::new();
     };
+    let mut candidates = Vec::new();
     for iface in ifaces {
-        if iface.is_loopback() {
-            continue;
-        }
+        let oper_up = matches!(
+            iface.oper_status,
+            if_addrs::IfOperStatus::Up | if_addrs::IfOperStatus::Unknown
+        );
+        let is_loopback = iface.is_loopback();
+        let is_p2p = iface.is_p2p;
         if let if_addrs::IfAddr::V4(v4) = iface.addr {
-            let ip = v4.ip;
-            if !is_usable_lan_ipv4(ip) {
-                continue;
-            }
-            let netmask = v4.netmask;
-            let broadcast = Ipv4Addr::from(u32::from(ip) | !u32::from(netmask));
-            out.push(NetInterface {
+            candidates.push(IfaceCandidate {
                 name: iface.name,
-                ip,
-                netmask,
-                broadcast,
+                ip: v4.ip,
+                netmask: v4.netmask,
+                oper_up,
+                is_p2p,
+                is_loopback,
             });
         }
     }
-    out.sort_by_key(|i| u32::from(i.ip));
-    out
+    select_lan_interfaces(candidates)
 }
 
 /// Dialing scope guard (doc 06 §3.3): the target must be inside the subnet of
@@ -343,6 +501,14 @@ fn parse_request(pkt: &[u8]) -> Option<[u8; 8]> {
 }
 
 fn parse_response(pkt: &[u8], src: SocketAddr) -> Option<Peer> {
+    parse_response_with(pkt, src, is_local_lan_target)
+}
+
+fn parse_response_with<F: Fn(Ipv4Addr) -> bool>(
+    pkt: &[u8],
+    src: SocketAddr,
+    in_scope: F,
+) -> Option<Peer> {
     if pkt.len() != DATAGRAM_LEN {
         return None;
     }
@@ -412,7 +578,7 @@ fn parse_response(pkt: &[u8], src: SocketAddr) -> Option<Peer> {
                 }
                 let ip = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
                 let p = u16::from_le_bytes([val[4], val[5]]);
-                if is_local_lan_target(ip) {
+                if in_scope(ip) {
                     if port == 0 && p != 0 {
                         port = p;
                     }
@@ -432,7 +598,7 @@ fn parse_response(pkt: &[u8], src: SocketAddr) -> Option<Peer> {
     }
     // The response source address itself is a valid endpoint hint.
     if let IpAddr::V4(src_ip) = src.ip() {
-        if is_local_lan_target(src_ip) && !addresses.contains(&src_ip) && addresses.len() < 4 {
+        if in_scope(src_ip) && !addresses.contains(&src_ip) && addresses.len() < 4 {
             addresses.push(src_ip);
         }
     }
@@ -631,6 +797,16 @@ fn run_loop(
                             continue;
                         }
                         if let Some(peer) = parse_response(&buf[..n], src) {
+                            // Ignore our own responder's reply on looped-back
+                            // broadcast traffic so a device never lists itself.
+                            let own_id = advert
+                                .lock()
+                                .expect("advert mutex")
+                                .as_ref()
+                                .map(|a| a.id.clone());
+                            if own_id.as_deref() == Some(peer.id.as_str()) {
+                                continue;
+                            }
                             peers
                                 .lock()
                                 .expect("peers mutex")
@@ -751,5 +927,109 @@ mod tests {
         assert_eq!(sanitize_name("a\u{202E}b", 32), "ab");
         assert_eq!(sanitize_name("", 32), "Liora device");
         assert_eq!(sanitize_name(&"x".repeat(80), 32).chars().count(), 32);
+    }
+
+    #[test]
+    fn excludes_virtual_cellular_and_vpn_interfaces() {
+        for name in [
+            "lo",
+            "loopback",
+            "tun0",
+            "tap0",
+            "wg0",
+            "ppp0",
+            "rmnet_data0",
+            "ccmni1",
+            "pdp0",
+            "dummy0",
+            "docker0",
+            "veth1234",
+            "br-abcdef",
+            "vEthernet (WSL)",
+            "Hyper-V Virtual Ethernet Adapter",
+            "tailscale0",
+            "zt123",
+            "p2p-wlan0-0",
+            "clat4",
+        ] {
+            assert!(is_excluded_interface_name(name), "{name}");
+        }
+        for name in [
+            "wlan0",
+            "Wi-Fi",
+            "wlp2s0",
+            "eth0",
+            "Ethernet",
+            "Ethernet 2",
+            "enp3s0",
+            "en0",
+            "Local Area Connection",
+            "swlan0",
+            "ap0",
+            "softap0",
+            "usb0",
+            "rndis0",
+        ] {
+            assert!(!is_excluded_interface_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn selects_private_lan_interfaces_and_drops_link_local_fallback() {
+        let cand = |name: &str, ip: [u8; 4], mask: [u8; 4], up: bool, p2p: bool| IfaceCandidate {
+            name: name.into(),
+            ip: Ipv4Addr::from(ip),
+            netmask: Ipv4Addr::from(mask),
+            oper_up: up,
+            is_p2p: p2p,
+            is_loopback: false,
+        };
+        let selected = select_lan_interfaces(vec![
+            cand("rmnet_data0", [10, 0, 0, 5], [255, 255, 255, 0], true, false),
+            cand("tun0", [10, 8, 0, 2], [255, 255, 255, 0], true, true),
+            cand("Ethernet", [10, 0, 0, 9], [255, 255, 255, 0], true, false),
+            cand("Wi-Fi", [192, 168, 1, 102], [255, 255, 255, 0], true, false),
+            cand("Ethernet 3", [169, 254, 9, 53], [255, 255, 0, 0], true, false),
+            cand("wlan0", [192, 168, 1, 50], [255, 255, 255, 0], false, false),
+        ]);
+        let ips: Vec<Ipv4Addr> = selected.iter().map(|i| i.ip).collect();
+        assert_eq!(
+            ips,
+            vec![
+                Ipv4Addr::new(192, 168, 1, 102),
+                Ipv4Addr::new(10, 0, 0, 9)
+            ]
+        );
+        assert!(selected.iter().all(|i| i.name != "rmnet_data0" && i.name != "tun0"));
+
+        let only_link_local = select_lan_interfaces(vec![cand(
+            "Ethernet 3",
+            [169, 254, 9, 53],
+            [255, 255, 0, 0],
+            true,
+            false,
+        )]);
+        assert_eq!(only_link_local.len(), 1);
+    }
+
+    #[test]
+    fn available_advert_response_roundtrip() {
+        let mut a = Advert::available("Quiet Falcon", CAP_RESUME);
+        a.id = "0123456789abcdef01234567".into();
+        a.addresses = vec![Ipv4Addr::new(192, 168, 1, 20)];
+        let nonce = [3u8; 8];
+        let resp = build_response(&nonce, &a).expect("fits");
+        let src = SocketAddr::from(([192, 168, 1, 20], 43872));
+        let scope = |ip: Ipv4Addr| {
+            let o = ip.octets();
+            o[0] == 192 && o[1] == 168 && o[2] == 1
+        };
+        let p = parse_response_with(&resp, src, scope).expect("parses available advert");
+        assert_eq!(p.id, a.id);
+        assert_eq!(p.role, "available");
+        assert!(!p.offer);
+        assert_eq!(p.port, 0);
+        assert!(!p.can_pair());
+        assert!(p.addresses.contains(&Ipv4Addr::new(192, 168, 1, 20)));
     }
 }

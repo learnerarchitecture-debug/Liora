@@ -220,9 +220,12 @@ class _OfferBody extends StatelessWidget {
               ),
               child: QrImageView(
                 data: offer.uri,
-                size: 210,
+                size: 220,
                 backgroundColor: Colors.white,
-                padding: EdgeInsets.zero,
+                errorCorrectionLevel: QrErrorCorrectLevel.M,
+                // A real quiet zone keeps the finder patterns scannable even
+                // when the white card has rounded corners.
+                padding: const EdgeInsets.all(14),
               ),
             ),
           ),

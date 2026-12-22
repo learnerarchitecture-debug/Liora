@@ -2,10 +2,13 @@ package app.liora
 
 import android.Manifest
 import android.content.ContentValues
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
@@ -45,6 +48,52 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val importExecutor = Executors.newSingleThreadExecutor()
     private val cacheExecutor = Executors.newSingleThreadExecutor()
+
+    /**
+     * Many Wi-Fi stacks drop broadcast/multicast datagrams (including the
+     * port-43872 Liora discovery beacons) unless the app holds a MulticastLock.
+     * It is acquired while the activity is in the foreground and released in
+     * onPause/onDestroy so discovery stops when the app is backgrounded.
+     */
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        acquireMulticastLock()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        acquireMulticastLock()
+    }
+
+    override fun onPause() {
+        releaseMulticastLock()
+        super.onPause()
+    }
+
+    private fun acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                multicastLock = wifi?.createMulticastLock("liora-discovery")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            val lock = multicastLock
+            if (lock != null && !lock.isHeld) lock.acquire()
+        } catch (_: Throwable) {
+            // Discovery still tries plain UDP when the lock is unavailable.
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            val lock = multicastLock
+            if (lock != null && lock.isHeld) lock.release()
+        } catch (_: Throwable) {
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -147,6 +196,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        releaseMulticastLock()
         importExecutor.shutdown()
         cacheExecutor.shutdown()
         super.onDestroy()

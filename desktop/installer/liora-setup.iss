@@ -47,6 +47,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "firewall"; Description: "Allow Liora through Windows Firewall so nearby devices can connect (recommended)"
 
 [Files]
 ; The native executable (built by `cargo build --release`).
@@ -61,3 +62,34 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function ConfigureFirewall(): Boolean;
+var
+  ExePath, AddParams, Combined: String;
+  ResultCode: Integer;
+begin
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  AddParams := 'advfirewall firewall add rule name="Liora" dir=in action=allow program="' + ExePath + '" enable=yes profile=any';
+  // If Setup is already elevated, configure the rule directly.
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="Liora"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if Exec(ExpandConstant('{sys}\netsh.exe'), AddParams, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+  begin
+    Result := True;
+    exit;
+  end;
+  // Otherwise ask for elevation once for both operations. Cancelling UAC is
+  // harmless: Windows will still prompt the first time Liora listens.
+  Combined := '/c netsh advfirewall firewall delete rule name="Liora" >nul 2>&1 & netsh ' + AddParams;
+  try
+    Result := ShellExec('runas', ExpandConstant('{sys}\cmd.exe'), Combined, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+  except
+    Result := False;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and (not WizardSilent) and WizardIsTaskSelected('firewall') then
+    ConfigureFirewall();
+end;

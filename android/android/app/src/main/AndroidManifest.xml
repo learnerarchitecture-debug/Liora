@@ -13,8 +13,8 @@
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
-    <!-- Local network access on Android 16/17+ -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- targetSdk 36 gets local-network access via INTERNET; Android 17's
+         ACCESS_LOCAL_NETWORK must not be declared until targetSdk 37. -->
     <!-- Legacy public Downloads import (API 28 and below only; API 29+ uses MediaStore) -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
