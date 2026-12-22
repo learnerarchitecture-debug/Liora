@@ -10,6 +10,7 @@ android/.flutter-plugins
 android/.flutter-plugins-dependencies
 android/.metadata
 android/android/local.properties
+android/android/.kotlin/
 android/android/app/debug/
 android/android/app/profile/
 android/android/app/release/

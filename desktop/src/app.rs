@@ -14,6 +14,7 @@ use crate::model::Snapshot;
 use crate::screens;
 use crate::theme::*;
 use crate::ui::{self, Icon};
+use crate::update;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -102,6 +103,7 @@ pub struct LioraApp {
     pub confirm_accept: bool,
     pub focus_code: bool,
     pub last_phase: String,
+    pub update: update::UpdateController,
 }
 
 impl LioraApp {
@@ -135,6 +137,7 @@ impl LioraApp {
             confirm_accept: false,
             focus_code: false,
             last_phase,
+            update: update::UpdateController::new(),
         }
     }
 
@@ -143,6 +146,7 @@ impl LioraApp {
     // ---------------------------------------------------------------------
 
     fn poll(&mut self, ctx: &egui::Context) {
+        self.update.poll();
         if self.last_poll.elapsed() >= Duration::from_millis(200) {
             self.last_poll = Instant::now();
             if self.engine.is_running() {
@@ -155,6 +159,7 @@ impl LioraApp {
         // countdown, scan or transfer is animating.
         let active = self.snap.is_offer()
             || self.snap.radar.scanning
+            || self.update.is_busy()
             || matches!(self.snap.phase(), "transferring" | "preparing" | "connecting" | "paused");
         ctx.request_repaint_after(Duration::from_millis(if active { 100 } else { 200 }));
     }

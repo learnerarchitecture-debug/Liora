@@ -12,7 +12,7 @@
 ## 1. Release Principles
 
 - **One official channel:** all official releases, release notes, checksums, SBOMs, and security advisories are published only in the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora). The developer and maintainer is **Ayush Gupta**. No mirror, store listing, or third-party download site is authoritative (doc 00 D-10, D-13).
-- **Offline app, manual updates:** the shipped app contains no update checker, no auto-update, no telemetry, and no network path to the repository or any other WAN host. Users explicitly download signed artifacts from the public repository, verify them, and install them themselves (doc 01 FR-OFF-04, doc 14).
+- **Offline by default, explicit updates only:** the shipped app performs no background update check, no auto-update, and no telemetry, and has no WAN network path except the user-initiated update check. When the user presses **Check for updates** in Settings, the app sends one HTTPS GET for the latest release metadata to the public repository's GitHub Releases API; a download starts only after a second explicit action (**Download & install**). Users may also download signed artifacts from the public repository and verify them manually (doc 01 FR-OFF-04, doc 14).
 - **Signed and verifiable:** every public artifact is signed and accompanied by SHA-256 checksums, an SBOM, and provenance evidence. Unsigned builds are internal only and never published as releases.
 - **Protected signing:** build jobs have no signing keys; signing happens only in a protected, reviewer-gated release environment. Pull-request and fork builds never receive signing keys.
 - **Fail closed:** if any quality gate, signing check, checksum, SBOM step, or external review sign-off is missing, the release is blocked.
@@ -40,7 +40,7 @@ Versions below are the baseline for Phase 0; exact patch versions are pinned in 
 
 - Protocol major `liora/1` is independent of app SemVer; an app release never changes wire behavior without a protocol document update and ADR.
 - Adopting/upgrading a crypto or network crate requires an ADR update, source review, advisory check, and SBOM refresh.
-- Adding a runtime network dependency that can reach WAN (HTTP client, analytics, update SDK, WebView) is prohibited by design and blocked by the dependency allowlist test.
+- Adding a runtime network dependency that can reach WAN (general-purpose HTTP client, analytics, update SDK, WebView) is prohibited by design and blocked by the dependency allowlist test. The explicit update check is the single narrow exception: desktop reuses the existing rustls stack plus the public root store, and Android uses the platform `HttpClient`; both may contact only `api.github.com` / the release asset URLs it redirects to, and only after the user taps the update action.
 
 ---
 

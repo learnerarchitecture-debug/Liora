@@ -11,6 +11,7 @@ mod model;
 mod screens;
 mod theme;
 mod ui;
+mod update;
 
 use eframe::egui;
 

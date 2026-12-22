@@ -209,7 +209,19 @@ Quality gates G1–G5 (core proof → alpha installables → beta → v1.0 → L
 ## 🔄 Updates & official source
 
 - **Official channel — and the only one:** the project's public GitHub repository, <https://github.com/learnerarchitecture-debug/Liora>. No mirror, store listing, or third-party download site is authoritative.
-- Liora has **no in-app update checker and no auto-update**. To update: download the signed artifact from this repository's Releases, verify the SHA-256 checksum and signature against the release notes (commands in [doc 14 §4.4](docs/14_PRIVACY_SECURITY_AND_USER_GUIDE.md)), then install it yourself.
+- Liora has **no automatic updates and never checks in the background**. Both apps include an explicit **Settings → Updates → Check for updates** action. Only when you tap it does the app request the latest release metadata from GitHub (`api.github.com/repos/learnerarchitecture-debug/Liora/releases/latest`); a download starts only when you also tap **Download & install**. No accounts, identifiers, cookies, or telemetry are involved.
+  - **Windows:** downloads the release's `Liora-Setup-*.exe` asset to the temp folder and launches the installer.
+  - **Android:** downloads the release's `.apk` asset into the app cache and hands it to Android's package installer. Android asks you to allow "install unknown apps" for Liora the first time; the APK must be signed with the same key as the installed copy.
+- You can still update manually: download the signed artifact from this repository's Releases, verify the SHA-256 checksum and signature against the release notes (commands in [doc 14 §4.4](docs/14_PRIVACY_SECURITY_AND_USER_GUIDE.md)), then install it yourself.
+
+### Publishing a release the updater can find
+
+Publish a **GitHub Release** (not a draft; pre-releases are skipped because the updater reads `/releases/latest`) with a SemVer tag such as `v0.2.0` and attach:
+
+- `Liora-Setup-<version>-x64.exe` (or any `Liora-Setup-*.exe`)
+- `Liora-<version>-universal.apk` (or any `*.apk`; a universal APK is preferred, otherwise an arm64 build)
+
+The release body is shown in-app as the update notes. Until a release is published, both apps report **"No GitHub releases have been published yet"** and offer to open the releases page.
 - Every release ships `SHA256SUMS` (+ signature), CycloneDX SBOMs, provenance attestations, and signing-certificate fingerprints.
 
 ## 🛡 Reporting security issues

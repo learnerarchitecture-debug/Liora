@@ -3,12 +3,17 @@ import 'package:flutter/services.dart';
 
 import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
+import '../platform/app_update.dart';
 import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
+import '../utils/format.dart';
 import '../widgets/ambient_background.dart';
+import '../widgets/buttons.dart';
 import '../widgets/cards.dart';
 import '../widgets/feedback.dart';
 import '../widgets/liora_logo.dart';
+
+enum _UpdatePhase { idle, checking, upToDate, available, noReleases, downloading, downloaded, failed }
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -23,6 +28,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _seeded = false;
   bool _saving = false;
 
+  // ---- On-demand updates ---------------------------------------------------
+  AppVersionInfo _version = const AppVersionInfo(
+    name: lioraFallbackVersionName,
+    build: lioraFallbackVersionCode,
+  );
+  _UpdatePhase _updatePhase = _UpdatePhase.idle;
+  String? _updateMessage;
+  String? _latestVersion;
+  UpdateRelease? _availableRelease;
+  UpdateDownloadTask? _downloadTask;
+  int _downloadReceived = 0;
+  int _downloadTotal = 0;
+  String? _downloadedApkPath;
+  bool _installerOpened = false;
+  bool _startingInstall = false;
+
+  bool get _updateBusy =>
+      _updatePhase == _UpdatePhase.checking || _updatePhase == _UpdatePhase.downloading;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVersion();
+  }
+
+  Future<void> _loadVersion() async {
+    final info = await getAppVersionInfo();
+    if (!mounted) return;
+    setState(() => _version = info);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -34,9 +70,151 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    _downloadTask?.cancel();
     _aliasController.dispose();
     _aliasFocus.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_updateBusy) return;
+    setState(() {
+      _updatePhase = _UpdatePhase.checking;
+      _updateMessage = null;
+      _latestVersion = null;
+      _availableRelease = null;
+      _downloadedApkPath = null;
+      _installerOpened = false;
+      _downloadReceived = 0;
+      _downloadTotal = 0;
+    });
+    try {
+      final result = await checkForLioraUpdate(_version.name);
+      if (!mounted) return;
+      setState(() {
+        if (result.kind == UpdateCheckKind.upToDate) {
+          _updatePhase = _UpdatePhase.upToDate;
+          _latestVersion = result.latestVersion;
+        } else if (result.kind == UpdateCheckKind.available) {
+          _updatePhase = _UpdatePhase.available;
+          _availableRelease = result.release;
+        } else {
+          _updatePhase = _UpdatePhase.noReleases;
+        }
+      });
+    } on UpdateException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _updatePhase = _UpdatePhase.failed;
+        _updateMessage = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _updatePhase = _UpdatePhase.failed;
+        _updateMessage = 'Something went wrong while checking GitHub. Try again.';
+      });
+    }
+  }
+
+  Future<void> _downloadUpdate() async {
+    final release = _availableRelease;
+    final asset = release?.apkAsset;
+    if (release == null || asset == null || _updateBusy) return;
+    final task = UpdateDownloadTask();
+    setState(() {
+      _downloadTask = task;
+      _updatePhase = _UpdatePhase.downloading;
+      _updateMessage = null;
+      _installerOpened = false;
+      _downloadReceived = 0;
+      _downloadTotal = asset.size;
+    });
+    try {
+      final file = await task.download(
+        asset,
+        currentVersion: _version.name,
+        onProgress: (received, total) {
+          if (!mounted) return;
+          setState(() {
+            _downloadReceived = received;
+            if (total > 0) _downloadTotal = total;
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloadTask = null;
+        _downloadedApkPath = file.path;
+        _updatePhase = _UpdatePhase.downloaded;
+        _installerOpened = false;
+        _updateMessage = null;
+      });
+      await _installDownloadedApk();
+    } on UpdateCancelled {
+      if (!mounted) return;
+      setState(() {
+        _downloadTask = null;
+        _updatePhase = _UpdatePhase.available;
+        _downloadReceived = 0;
+        _updateMessage = 'Download cancelled.';
+      });
+    } on UpdateException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _downloadTask = null;
+        _updatePhase = _UpdatePhase.failed;
+        _updateMessage = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _downloadTask = null;
+        _updatePhase = _UpdatePhase.failed;
+        _updateMessage = "Couldn't download the update. Try again.";
+      });
+    }
+  }
+
+  Future<void> _installDownloadedApk() async {
+    final path = _downloadedApkPath;
+    if (path == null || _startingInstall) return;
+    _startingInstall = true;
+    ApkInstallOutcome outcome;
+    try {
+      outcome = await launchApkInstaller(path);
+    } catch (_) {
+      outcome = ApkInstallOutcome.failed;
+    } finally {
+      _startingInstall = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      if (outcome == ApkInstallOutcome.started) {
+        _installerOpened = true;
+        _updateMessage = 'Installer opened. Follow the prompts to finish updating Liora.';
+      } else if (outcome == ApkInstallOutcome.permissionRequired) {
+        _installerOpened = false;
+        _updateMessage =
+            'Android needs permission to install updates from Liora. Enable "Allow from this source", then come back and tap Install update.';
+      } else {
+        _installerOpened = false;
+        _updateMessage = "Couldn't open the Android installer. Tap Install update to try again.";
+      }
+    });
+  }
+
+  Future<void> _openUpdatePage() async {
+    final url = _availableRelease?.htmlUrl ?? lioraReleasesPageUrl;
+    final opened = await openExternalUrl(url);
+    if (!mounted || opened) return;
+    showLioraSnack(context, "Couldn't open the browser. Visit $lioraReleasesPageUrl", error: true);
+  }
+
+  String _releaseNotes(String notes) {
+    final cleaned = notes.replaceAll('\r\n', '\n').trim();
+    if (cleaned.length <= 700) return cleaned;
+    return '${cleaned.substring(0, 700).trimRight()}…';
   }
 
   Future<void> _saveAlias() async {
@@ -282,7 +460,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Row(
                             children: <Widget>[
                               Expanded(child: Text('Version', style: LioraText.caption)),
-                              Text('1.0.0 (1) · Liora Beam v1', style: LioraText.mono.copyWith(fontSize: 12)),
+                              Text('${_version.label} · Liora Beam v1', style: LioraText.mono.copyWith(fontSize: 12)),
                             ],
                           ),
                           const SizedBox(height: 8),
@@ -296,6 +474,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
+
+                    // ---- Updates -----------------------------------------------
+                    const SectionHeader(title: 'Updates', subtitle: 'Checks GitHub only when you tap'),
+                    const SizedBox(height: 12),
+                    LioraCard(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              const Icon(Icons.system_update_alt_rounded, size: 20, color: LioraColors.iris400),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Liora stays offline and never checks in the background. When you ask, it contacts only the official GitHub repository — no account, no identifiers, no telemetry.',
+                                  style: LioraText.caption.copyWith(color: LioraColors.textSecondary, height: 1.45),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          _buildUpdateBody(context),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
                     const TrustStrip(),
                   ],
                 ),
@@ -305,6 +511,323 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildUpdateBody(BuildContext context) {
+    switch (_updatePhase) {
+      case _UpdatePhase.idle:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'You\'re running Liora ${_version.name}. Check GitHub Releases for a newer version.',
+              style: LioraText.body.copyWith(color: LioraColors.textPrimary.withValues(alpha: 0.88), fontSize: 13.5),
+            ),
+            const SizedBox(height: 14),
+            BeamButton(
+              label: 'Check for updates',
+              icon: Icons.system_update_alt_rounded,
+              height: 50,
+              onPressed: _checkForUpdates,
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: _openUpdatePage,
+                child: const Text('View releases on GitHub'),
+              ),
+            ),
+          ],
+        );
+      case _UpdatePhase.checking:
+        return Row(
+          children: <Widget>[
+            const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Checking GitHub Releases…',
+                style: LioraText.body.copyWith(color: LioraColors.textSecondary),
+              ),
+            ),
+          ],
+        );
+      case _UpdatePhase.upToDate:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Icon(Icons.check_circle_outline_rounded, size: 20, color: LioraColors.success),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'You\'re up to date — the latest release is v${_latestVersion ?? _version.name}.',
+                    style: LioraText.body.copyWith(color: LioraColors.textPrimary.withValues(alpha: 0.9), fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SurfaceButton(
+              label: 'Check again',
+              icon: Icons.refresh_rounded,
+              height: 48,
+              onPressed: _checkForUpdates,
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: _openUpdatePage,
+                child: const Text('View releases on GitHub'),
+              ),
+            ),
+          ],
+        );
+      case _UpdatePhase.noReleases:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Icon(Icons.info_outline_rounded, size: 20, color: LioraColors.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'No GitHub releases have been published yet. You\'re running a test build — new versions will appear here once a release is published.',
+                    style: LioraText.body.copyWith(color: LioraColors.textPrimary.withValues(alpha: 0.9), fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SurfaceButton(
+              label: 'Check again',
+              icon: Icons.refresh_rounded,
+              height: 48,
+              onPressed: _checkForUpdates,
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: _openUpdatePage,
+                child: const Text('Open repository'),
+              ),
+            ),
+          ],
+        );
+      case _UpdatePhase.available:
+        final release = _availableRelease;
+        if (release == null) return const SizedBox.shrink();
+        final apk = release.apkAsset;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('Liora ${release.version} is available', style: LioraText.h3.copyWith(fontSize: 17)),
+            const SizedBox(height: 4),
+            Text(
+              'You\'re on ${_version.name}. Nothing is downloaded unless you choose to install it.',
+              style: LioraText.caption,
+            ),
+            if (release.notes.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: LioraColors.ink950.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: LioraColors.hairline),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 150),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      _releaseNotes(release.notes),
+                      style: LioraText.body.copyWith(
+                        color: LioraColors.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (_updateMessage != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(
+                _updateMessage!,
+                style: LioraText.caption.copyWith(color: LioraColors.warning),
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (apk != null) ...<Widget>[
+              BeamButton(
+                label: 'Download & install update',
+                icon: Icons.system_update_alt_rounded,
+                height: 50,
+                onPressed: _downloadUpdate,
+                trailing: apk.size > 0 ? Text(formatBytes(apk.size), style: LioraText.mono.copyWith(fontSize: 11, color: LioraColors.ink950.withValues(alpha: 0.7))) : null,
+              ),
+              const SizedBox(height: 8),
+            ],
+            SurfaceButton(
+              label: 'Open release page',
+              icon: Icons.open_in_new_rounded,
+              height: 48,
+              onPressed: _openUpdatePage,
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: _checkForUpdates,
+                child: const Text('Check again'),
+              ),
+            ),
+          ],
+        );
+      case _UpdatePhase.downloading:
+        final fraction = _downloadTotal > 0 ? (_downloadReceived / _downloadTotal).clamp(0.0, 1.0).toDouble() : null;
+        final detail = _downloadTotal > 0
+            ? '${formatBytes(_downloadReceived)} of ${formatBytes(_downloadTotal)}'
+            : '${formatBytes(_downloadReceived)} downloaded';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    'Downloading ${_availableRelease?.apkAsset?.name ?? 'update'}…',
+                    style: LioraText.body.copyWith(color: LioraColors.textPrimary.withValues(alpha: 0.9), fontSize: 13.5),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _downloadTask?.cancel(),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: fraction,
+                minHeight: 8,
+                backgroundColor: LioraColors.ink700,
+                color: LioraColors.ion400,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(detail, style: LioraText.mono.copyWith(fontSize: 11.5, color: LioraColors.textSecondary)),
+          ],
+        );
+      case _UpdatePhase.downloaded:
+        final release = _availableRelease;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(
+                  _installerOpened ? Icons.check_circle_outline_rounded : Icons.download_done_rounded,
+                  size: 20,
+                  color: _installerOpened ? LioraColors.success : LioraColors.sky400,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _installerOpened ? 'Liora ${release?.version ?? ''} installer opened' : 'Update downloaded',
+                    style: LioraText.body.copyWith(color: LioraColors.textPrimary.withValues(alpha: 0.9), fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+            if (_updateMessage != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                _updateMessage!,
+                style: LioraText.body.copyWith(color: LioraColors.textSecondary, fontSize: 12.5, height: 1.4),
+              ),
+            ],
+            const SizedBox(height: 14),
+            BeamButton(
+              label: 'Install update',
+              icon: Icons.install_mobile_rounded,
+              height: 50,
+              onPressed: _installDownloadedApk,
+            ),
+            const SizedBox(height: 8),
+            SurfaceButton(
+              label: 'Open release page',
+              icon: Icons.open_in_new_rounded,
+              height: 48,
+              onPressed: _openUpdatePage,
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: _checkForUpdates,
+                child: const Text('Check again'),
+              ),
+            ),
+          ],
+        );
+      case _UpdatePhase.failed:
+        final canRetryDownload = _availableRelease?.apkAsset != null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Icon(Icons.error_outline_rounded, size: 20, color: LioraColors.danger),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _updateMessage ?? 'Something went wrong while contacting GitHub.',
+                    style: LioraText.body.copyWith(color: LioraColors.danger, fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (canRetryDownload)
+              BeamButton(
+                label: 'Retry download',
+                icon: Icons.refresh_rounded,
+                height: 50,
+                onPressed: _downloadUpdate,
+              )
+            else
+              BeamButton(
+                label: 'Try again',
+                icon: Icons.refresh_rounded,
+                height: 50,
+                onPressed: _checkForUpdates,
+              ),
+            const SizedBox(height: 8),
+            SurfaceButton(
+              label: 'Open releases page',
+              icon: Icons.open_in_new_rounded,
+              height: 48,
+              onPressed: _openUpdatePage,
+            ),
+            const SizedBox(height: 4),
+            if (canRetryDownload)
+              Center(
+                child: TextButton(
+                  onPressed: _checkForUpdates,
+                  child: const Text('Check again'),
+                ),
+              ),
+          ],
+        );
+    }
   }
 }
 

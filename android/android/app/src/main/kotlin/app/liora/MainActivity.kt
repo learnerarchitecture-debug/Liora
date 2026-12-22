@@ -1,8 +1,10 @@
 package app.liora
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -11,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -116,6 +120,97 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PLATFORM_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getVersion" -> result.success(getVersionInfo())
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")
+                        result.success(if (url.isNullOrBlank()) false else openUrl(url))
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "installApk expects a file path", null)
+                        } else {
+                            result.success(installApk(path))
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** Installed package version, used by the on-demand GitHub update check. */
+    private fun getVersionInfo(): Map<String, Any> {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val versionName = info.versionName ?: "0.1.0"
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
+        } catch (_: Throwable) {
+            mapOf("versionName" to "0.1.0", "versionCode" to 1)
+        }
+    }
+
+    /** Open an https/http link (GitHub release page) in the system browser. */
+    private fun openUrl(url: String): Boolean {
+        return try {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "https" && scheme != "http") return false
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Hand a downloaded APK to Android's package installer. Only files inside
+     * cacheDir/updates are accepted, and they are exposed read-only through a
+     * FileProvider content URI (never a file:// URI).
+     */
+    private fun installApk(path: String): String {
+        return try {
+            val updatesDir = File(cacheDir, "updates").canonicalFile
+            val file = File(path).canonicalFile
+            if (!file.isFile || !file.path.startsWith(updatesDir.path + File.separator)) {
+                return "error: update file is missing"
+            }
+            if (!packageManager.canRequestPackageInstalls()) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return "permission_required"
+            }
+            val uri = FileProvider.getUriForFile(
+                applicationContext,
+                "$packageName.fileprovider",
+                file,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("apk", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            "started"
+        } catch (t: Throwable) {
+            "error: ${t.message ?: "couldn't open the installer"}"
+        }
     }
 
     private fun dispatch(
@@ -423,5 +518,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val MEDIA_CHANNEL = "app.liora/media"
+        private const val PLATFORM_CHANNEL = "app.liora/platform"
     }
 }

@@ -192,14 +192,14 @@ Priority: **P0** = required for v1.0 (Android + Windows), **P1** = strongly desi
 | ID | Requirement | Priority | Acceptance |
 |---|---|---|---|
 | FR-PRIV-01 | No telemetry, analytics, ads, crash-reporting SDKs, account system, or remote logging. | P0 | Dependency/SBOM and packet capture audit. |
-| FR-PRIV-02 | No WAN egress in product code. Android declares only permissions needed for LAN/QR/notifications/biometrics; sockets only used after local validation; no WebView, no update checker, no URL fetching. | P0 | CI network test with WAN blocked shows all features working; egress audit. |
+| FR-PRIV-02 | No automatic WAN egress in product code. Android declares only permissions needed for LAN/QR/notifications/biometrics/update-install; no WebView. The only WAN traffic is the explicit, user-initiated update check (GitHub Releases API) and the download the user confirms; every LAN feature works with WAN blocked. | P0 | CI network test with WAN blocked shows all LAN features working; egress audit. |
 | FR-PRIV-03 | Logs are off by default in release. Optional diagnostic log is local, redacted (no names/codes/keys/paths), user-exported only, and capped in size. | P0 | Log inspection. |
 | FR-PRIV-04 | In-app transfer history and security activity are session-memory only by default; clearing the app removes all settings/trust. | P0 | Relaunch clears history. |
 | FR-PRIV-05 | At-rest delivered files are plain files in user folders, protected by OS full-disk encryption if enabled; the app clearly documents this boundary. | P0 | Documentation + About screen. |
 | FR-OFF-01 | Send, receive, QR pairing, code pairing, transfer, sorting, Radar, and settings all work with WAN disconnected. | P0 | Airplane-mode + Wi-Fi / isolated router tests. |
 | FR-OFF-02 | No internet DNS dependency: mDNS/local literals only; no CDN fonts/icons; all assets bundled. | P0 | Isolated LAN test. |
 | FR-OFF-03 | Captive portals / guest networks with client isolation produce clear diagnostics rather than silent failures. | P0 | Guest-network test. |
-| FR-OFF-04 | Optional internet update check is **not included** in v1.0. Official releases and updates are published only in the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora), and the user explicitly downloads signed installers/APKs; the app performs no update check and no WAN network access. | P0 | Code audit. |
+| FR-OFF-04 | An explicit, user-initiated update check is available in Settings; there is no background check and no auto-update. Official releases and updates are published only in the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora). The app contacts only that repository's Releases API after the user taps **Check for updates**, and downloads/opens an installer or APK only after **Download & install**. | P0 | Code audit; no network activity before the user action. |
 
 ### 5.8 Interoperability and platform
 

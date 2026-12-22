@@ -28,6 +28,11 @@ rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 qrcode = "0.15"
+# HTTPS client for the explicit, user-initiated update check in Settings.
+# Reuses the rustls + aws-lc-rs stack already compiled for liora-core and adds
+# only the public Mozilla root store (webpki-roots).
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+webpki-roots = "1"
 # PNG decoding only: window icon + embedded brand artwork.
 image = { version = "0.25", default-features = false, features = ["png"] }
 

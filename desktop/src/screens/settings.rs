@@ -8,6 +8,7 @@ use crate::app::{LioraApp, ToastKind, VERSION};
 use crate::engine;
 use crate::theme::*;
 use crate::ui::{self, Icon};
+use crate::update::{self, UpdateStatus};
 
 pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
     ScrollArea::vertical()
@@ -161,6 +162,10 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                         .font(body(12.0))
                         .color(TEXT_DIM),
                 );
+                ui.add_space(14.0);
+                ui.separator();
+                ui.add_space(10.0);
+                update_section(app, ui);
             });
 
             ui.add_space(14.0);
@@ -188,6 +193,254 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
             });
             ui.add_space(8.0);
         });
+}
+
+fn update_section(app: &mut LioraApp, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Updates").font(strong(14.5)).color(TEXT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui::badge(ui, "On demand only", ION);
+        });
+    });
+    ui.add_space(3.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "Liora never checks for updates on its own. When you ask, it contacts only the official GitHub repository; no identifiers, accounts or telemetry are involved.",
+            )
+            .font(body(12.5))
+            .color(TEXT_SECONDARY),
+        )
+        .wrap(),
+    );
+    ui.add_space(10.0);
+
+    let status = app.update.status.clone();
+    match status {
+        UpdateStatus::Idle => {
+            ui.label(
+                RichText::new(format!(
+                    "You're running Liora {VERSION}. Check GitHub Releases for a newer version."
+                ))
+                .font(body(13.0))
+                .color(TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui::button(ui, "Check for updates", ui::ButtonKind::Primary) {
+                    app.update.check(&ctx, VERSION);
+                }
+                if ui::button(ui, "View releases on GitHub", ui::ButtonKind::Ghost) {
+                    app.update.open_releases_page();
+                }
+            });
+        }
+        UpdateStatus::Checking => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(16.0).color(SKY));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Checking GitHub Releases…")
+                        .font(body(13.0))
+                        .color(TEXT_SECONDARY),
+                );
+            });
+        }
+        UpdateStatus::UpToDate { latest } => {
+            ui.label(
+                RichText::new(format!(
+                    "You're up to date — the latest release is v{latest}."
+                ))
+                .font(body(13.0))
+                .color(ION),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui::button(ui, "Check again", ui::ButtonKind::Secondary) {
+                    app.update.check(&ctx, VERSION);
+                }
+                if ui::button(ui, "View releases", ui::ButtonKind::Ghost) {
+                    app.update.open_releases_page();
+                }
+            });
+        }
+        UpdateStatus::NoReleases => {
+            ui.label(
+                RichText::new(
+                    "No GitHub releases have been published yet — you're running a test build.",
+                )
+                .font(body(13.0))
+                .color(SOLAR),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui::button(ui, "Check again", ui::ButtonKind::Secondary) {
+                    app.update.check(&ctx, VERSION);
+                }
+                if ui::button(ui, "Open repository", ui::ButtonKind::Ghost) {
+                    app.update.open_releases_page();
+                }
+            });
+        }
+        UpdateStatus::Available { release, asset } => {
+            ui.label(
+                RichText::new(format!("Liora v{} is available", release.version))
+                    .font(strong(15.0))
+                    .color(TEXT),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!(
+                    "You're on v{VERSION}. Nothing is downloaded unless you choose to install it."
+                ))
+                .font(body(12.5))
+                .color(TEXT_SECONDARY),
+            );
+            if !release.notes.is_empty() {
+                ui.add_space(6.0);
+                ui::soft_card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(ui::clean_text(&release.notes))
+                                    .font(body(12.5))
+                                    .color(TEXT_SECONDARY),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if asset.is_some()
+                    && ui::button(ui, "Download & install update", ui::ButtonKind::Primary)
+                {
+                    app.update.download_and_install(&ctx, VERSION);
+                }
+                if ui::button(ui, "Open release page", ui::ButtonKind::Secondary) {
+                    app.update.open_url(&release.html_url);
+                }
+                if ui::button(ui, "Check again", ui::ButtonKind::Ghost) {
+                    app.update.check(&ctx, VERSION);
+                }
+            });
+            if asset.is_none() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "This release has no Windows installer attached — use the release page instead.",
+                    )
+                    .font(body(12.0))
+                    .color(TEXT_DIM),
+                );
+            }
+        }
+        UpdateStatus::Downloading {
+            release,
+            asset,
+            received,
+            total,
+        } => {
+            ui.label(
+                RichText::new(format!("Downloading {}…", asset.name))
+                    .font(body(13.0))
+                    .color(TEXT_SECONDARY),
+            );
+            ui.add_space(6.0);
+            let fraction = match total {
+                Some(t) if t > 0 => (received as f32 / t as f32).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .show_percentage()
+                    .animate(true),
+            );
+            ui.add_space(4.0);
+            let detail = match total {
+                Some(t) if t > 0 => format!(
+                    "{} of {}",
+                    ui::format_bytes(received),
+                    ui::format_bytes(t)
+                ),
+                _ => format!("{} downloaded", ui::format_bytes(received)),
+            };
+            ui.label(
+                RichText::new(format!("Liora v{} · {detail}", release.version))
+                    .font(body(12.0))
+                    .color(TEXT_DIM),
+            );
+        }
+        UpdateStatus::Downloaded {
+            release,
+            path,
+            launched,
+        } => {
+            if launched {
+                ui.label(
+                    RichText::new(format!("Liora v{} installer launched", release.version))
+                        .font(body(13.0))
+                        .color(ION),
+                );
+                ui.label(
+                    RichText::new(
+                        "Follow the installer's prompts to finish updating. Liora may need to close while files are replaced.",
+                    )
+                    .font(body(12.5))
+                    .color(TEXT_SECONDARY),
+                );
+            } else {
+                ui.label(
+                    RichText::new("Installer downloaded")
+                        .font(body(13.0))
+                        .color(TEXT),
+                );
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(path.display().to_string())
+                    .font(mono(11.5))
+                    .color(TEXT_DIM),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui::button(ui, "Open installer again", ui::ButtonKind::Secondary) {
+                    match update::launch_installer(&path) {
+                        Ok(()) => app.toast(ToastKind::Info, "Installer launched."),
+                        Err(e) => app.toast(ToastKind::Error, e),
+                    }
+                }
+                if ui::button(ui, "Show in folder", ui::ButtonKind::Ghost) {
+                    engine::open_in_file_manager(&path, true);
+                }
+                if ui::button(ui, "Open release page", ui::ButtonKind::Ghost) {
+                    app.update.open_url(&release.html_url);
+                }
+                if ui::button(ui, "Check again", ui::ButtonKind::Ghost) {
+                    app.update.check(&ctx, VERSION);
+                }
+            });
+        }
+        UpdateStatus::Failed { message } => {
+            ui.label(
+                RichText::new(format!("Update check failed: {message}"))
+                    .font(body(13.0))
+                    .color(ROSE),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui::button(ui, "Try again", ui::ButtonKind::Secondary) {
+                    app.update.check(&ctx, VERSION);
+                }
+                if ui::button(ui, "Open releases page", ui::ButtonKind::Ghost) {
+                    app.update.open_releases_page();
+                }
+            });
+        }
+    }
 }
 
 fn path_row(app: &mut LioraApp, ui: &mut Ui, label: &str, path: &str, path_buf: &PathBuf) {
