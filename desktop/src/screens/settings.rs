@@ -20,6 +20,14 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 "Your device identity, storage locations and app information.",
             );
 
+            // ---- Updates (top of Settings so it is always visible) -------
+            ui::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                update_section(app, ui);
+            });
+
+            ui.add_space(14.0);
+
             // ---- Alias ---------------------------------------------------
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -162,10 +170,6 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                         .font(body(12.0))
                         .color(TEXT_DIM),
                 );
-                ui.add_space(14.0);
-                ui.separator();
-                ui.add_space(10.0);
-                update_section(app, ui);
             });
 
             ui.add_space(14.0);
