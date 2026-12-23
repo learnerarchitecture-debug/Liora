@@ -103,14 +103,43 @@ function encodePng(file, w, h, rows) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, png);
 }
+// Area-average resampler with premultiplied alpha. Always derive every icon
+// size from the single 512x512 render: headless Chromium enforces a minimum
+// window width, so small `--window-size` screenshots crop the artwork instead
+// of scaling it (this was the cause of the half-shown Windows/installer icon).
 function resizePng(src, dst, size) {
   const img = decodePng(src);
-  if (img.w !== size * 2 || img.h !== size * 2) throw new Error('resizePng expects an exact 2x source');
   const out = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    for (let c = 0; c < 4; c++) {
-      const i00 = ((y * 2) * img.w + x * 2) * 4 + c, i10 = i00 + 4, i01 = i00 + img.w * 4, i11 = i01 + 4;
-      out[(y * size + x) * 4 + c] = Math.round((img.rows[i00] + img.rows[i10] + img.rows[i01] + img.rows[i11]) / 4);
+  const scaleX = img.w / size, scaleY = img.h / size;
+  for (let y = 0; y < size; y++) {
+    const y0 = y * scaleY, y1 = (y + 1) * scaleY;
+    for (let x = 0; x < size; x++) {
+      const x0 = x * scaleX, x1 = (x + 1) * scaleX;
+      let r = 0, g = 0, b = 0, a = 0, area = 0;
+      for (let sy = Math.floor(y0); sy < Math.ceil(y1); sy++) {
+        const cy = Math.min(sy + 1, y1) - Math.max(sy, y0);
+        if (cy <= 0) continue;
+        for (let sx = Math.floor(x0); sx < Math.ceil(x1); sx++) {
+          const cx = Math.min(sx + 1, x1) - Math.max(sx, x0);
+          if (cx <= 0) continue;
+          const w = cx * cy;
+          const i = (sy * img.w + sx) * 4;
+          const alpha = img.rows[i + 3] / 255;
+          r += img.rows[i] * alpha * w;
+          g += img.rows[i + 1] * alpha * w;
+          b += img.rows[i + 2] * alpha * w;
+          a += img.rows[i + 3] * w;
+          area += w;
+        }
+      }
+      const o = (y * size + x) * 4;
+      if (a > 0) {
+        const inv = 255 / a;
+        out[o] = Math.max(0, Math.min(255, Math.round(r * inv)));
+        out[o + 1] = Math.max(0, Math.min(255, Math.round(g * inv)));
+        out[o + 2] = Math.max(0, Math.min(255, Math.round(b * inv)));
+      }
+      out[o + 3] = Math.max(0, Math.min(255, Math.round(a / area)));
     }
   }
   encodePng(dst, size, size, out);
@@ -233,21 +262,14 @@ copy(stacked, path.join(pngDir, 'liora-stacked-760x740.png'));
 copy(markMono, path.join(pngDir, 'liora-mark-mono-navy-512.png'));
 copy(appMono, path.join(pngDir, 'liora-app-icon-mono-navy-512.png'));
 
-// Windows icons + ICO
+// Windows icons + ICO. Every size is area-resampled from the single 512px
+// render so small sizes are never cropped by Chromium's minimum window width.
 const winSizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-const app256 = render('liora-app-icon.svg', 'app', 256, 256);
 const winFiles = [];
 for (const s of winSizes) {
-  let f;
-  if (s === 256) f = app256;
-  else if (s === 128) {
-    // Headless Edge returns a blank frame for ~96-170 px windows; downsample the 256 render instead.
-    f = path.join(TMP, '_app_128_resized.png');
-    resizePng(app256, f, 128);
-    console.log('resampled app 128x128 from 256');
-  } else f = render('liora-app-icon.svg', 'app', s, s);
   const dst = path.join(winDir, `icon-${s}.png`);
-  copy(f, dst); winFiles.push(dst);
+  resizePng(app512, dst, s);
+  winFiles.push(dst);
 }
 buildIco(winFiles, path.join(winDir, 'liora.ico'));
 console.log('built', path.join(winDir, 'liora.ico'));

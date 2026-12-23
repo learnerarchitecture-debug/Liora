@@ -60,4 +60,41 @@ void main() {
       expect(release.apkAsset, isNull);
     });
   });
+
+  group('SHA-256 digest parsing (fail-closed)', () {
+    test('accepts sha256 digests and normalizes to lowercase', () {
+      final lower = 'a' * 64;
+      expect(parseSha256Digest('sha256:$lower'), lower);
+      final upper = 'ABCDEF0123456789' * 4;
+      expect(parseSha256Digest('SHA256:$upper'), upper.toLowerCase());
+    });
+
+    test('rejects missing, malformed and non-sha256 digests', () {
+      expect(parseSha256Digest(null), isNull);
+      expect(parseSha256Digest(''), isNull);
+      expect(parseSha256Digest('sha512:${'a' * 64}'), isNull);
+      expect(parseSha256Digest('sha256:not-hex'), isNull);
+      expect(parseSha256Digest('sha256:${'a' * 63}'), isNull);
+      expect(parseSha256Digest('sha256:${'a' * 65}'), isNull);
+    });
+
+    test('exposes digestHex only when the asset digest is valid', () {
+      const valid = UpdateAsset(
+        name: 'Liora-0.2.0-universal.apk',
+        url: 'https://example.test/u.apk',
+        size: 20,
+        digest: 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      );
+      expect(
+        valid.digestHex,
+        '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      );
+      const missing = UpdateAsset(
+        name: 'Liora-0.2.0-universal.apk',
+        url: 'https://example.test/u.apk',
+        size: 20,
+      );
+      expect(missing.digestHex, isNull);
+    });
+  });
 }

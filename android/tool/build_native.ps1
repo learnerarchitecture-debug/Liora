@@ -17,21 +17,35 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $CoreDir  = Join-Path $RepoRoot 'core'
 $JniLibs  = Join-Path $RepoRoot 'android\android\app\src\main\jniLibs'
 
-# --- Toolchain environment (edit if your devtools live elsewhere) -----------
-$DevTools = 'E:\devtools'
-$env:Path = @(
+# --- Toolchain environment --------------------------------------------------
+# Local developer machines may keep tools under E:\devtools; CI runners have
+# them on PATH / in environment variables. Only add the devtools folders when
+# they actually exist, and prefer the caller's ANDROID_HOME / ANDROID_NDK_HOME.
+$DevTools = if ($env:LIORA_DEVTOOLS) { $env:LIORA_DEVTOOLS } else { 'E:\devtools' }
+$extraPaths = @(
     (Join-Path $DevTools 'nasm\nasm-2.16.03'),
     (Join-Path $DevTools 'rustup\toolchains\stable-x86_64-pc-windows-msvc\bin'),
-    (Join-Path $DevTools 'cargo\bin'),
-    $env:Path
-) -join ';'
+    (Join-Path $DevTools 'cargo\bin')
+) | Where-Object { Test-Path $_ }
+if ($extraPaths.Count -gt 0) {
+    $env:Path = (@($extraPaths) + @($env:Path)) -join ';'
+}
 
-if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $DevTools 'android-sdk' }
+if (-not $env:ANDROID_HOME -and (Test-Path (Join-Path $DevTools 'android-sdk'))) {
+    $env:ANDROID_HOME = Join-Path $DevTools 'android-sdk'
+}
+if (-not $env:ANDROID_HOME -and $env:ANDROID_SDK_ROOT) {
+    $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT
+}
 
-# Locate the NDK (prefer ANDROID_NDK_HOME, else newest under $ANDROID_HOME/ndk).
-if (-not $env:ANDROID_NDK_HOME) {
+# Locate the NDK: prefer ANDROID_NDK_HOME, then the pinned version, else newest.
+if (-not $env:ANDROID_NDK_HOME -and $env:ANDROID_HOME) {
     $ndkParent = Join-Path $env:ANDROID_HOME 'ndk'
-    if (Test-Path $ndkParent) {
+    if ($env:ANDROID_NDK_VERSION) {
+        $pinned = Join-Path $ndkParent $env:ANDROID_NDK_VERSION
+        if (Test-Path $pinned) { $env:ANDROID_NDK_HOME = $pinned }
+    }
+    if (-not $env:ANDROID_NDK_HOME -and (Test-Path $ndkParent)) {
         $env:ANDROID_NDK_HOME = (Get-ChildItem $ndkParent -Directory |
             Sort-Object Name -Descending | Select-Object -First 1).FullName
     }
@@ -54,7 +68,10 @@ New-Item -ItemType Directory -Force -Path $JniLibs | Out-Null
 Push-Location $CoreDir
 try {
     # arm64-v8a = physical devices; x86_64 = emulators.
-    cargo ndk -t arm64-v8a -t x86_64 -o $JniLibs build --release -p liora-ffi
+    # CI sets LIORA_CARGO_OFFLINE=1 when the registry cache is pre-populated.
+    $cargoArgs = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '-o', $JniLibs, 'build', '--release', '-p', 'liora-ffi')
+    if ($env:LIORA_CARGO_OFFLINE -eq '1') { $cargoArgs += '--offline' }
+    cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk failed (exit $LASTEXITCODE)" }
 }
 finally {

@@ -122,6 +122,89 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 
             ui.add_space(14.0);
 
+            // ---- Behaviour ----------------------------------------------
+            ui::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    ui::paint_icon(ui.painter(), Icon::Settings, rect, IRIS_HOVER);
+                    ui::section_title(ui, "Behaviour");
+                });
+                ui.add_space(6.0);
+                let mut auto_open = app.prefs.auto_open_folder;
+                if ui
+                    .checkbox(
+                        &mut auto_open,
+                        RichText::new("Open the download folder when a receive completes")
+                            .font(body(13.5))
+                            .color(TEXT),
+                    )
+                    .changed()
+                {
+                    app.prefs.auto_open_folder = auto_open;
+                    app.save_prefs();
+                }
+                ui.add_space(4.0);
+                let mut launch = app.prefs.launch_at_login;
+                if ui
+                    .checkbox(
+                        &mut launch,
+                        RichText::new("Start Liora when I sign in to this computer")
+                            .font(body(13.5))
+                            .color(TEXT),
+                    )
+                    .changed()
+                {
+                    app.set_launch_at_login(launch);
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Both options are off by default and stored only on this device.")
+                        .font(body(12.0))
+                        .color(TEXT_DIM),
+                );
+            });
+
+            ui.add_space(14.0);
+
+            // ---- Security ------------------------------------------------
+            ui::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    ui::paint_icon(ui.painter(), Icon::Shield, rect, ION);
+                    ui::section_title(ui, "Security");
+                });
+                ui.add_space(6.0);
+                for (title, detail) in [
+                    (
+                        "Pairing capture shield",
+                        "While a pairing QR or code is on screen, Windows excludes the Liora window from screenshots and recording.",
+                    ),
+                    (
+                        "Verified updates",
+                        "Updates are on demand only and fail closed: the installer must match GitHub's published SHA-256 digest before it is saved or launched.",
+                    ),
+                    (
+                        "Local-only sessions",
+                        "Every transfer stays on your LAN with TLS 1.3 (X25519MLKEM768), hybrid signatures and a one-time code. No account, cloud or telemetry.",
+                    ),
+                ] {
+                    ui.label(RichText::new(title).font(strong(13.0)).color(TEXT));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(detail)
+                                .font(body(12.5))
+                                .color(TEXT_SECONDARY),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(6.0);
+                }
+            });
+
+            ui.add_space(14.0);
+
             // ---- About ---------------------------------------------------
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -288,6 +371,10 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
             });
         }
         UpdateStatus::Available { release, asset } => {
+            let digest_ok = asset
+                .as_ref()
+                .and_then(|a| a.digest_hex())
+                .is_some();
             ui.label(
                 RichText::new(format!("Liora v{} is available", release.version))
                     .font(strong(15.0))
@@ -320,6 +407,7 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if asset.is_some()
+                    && digest_ok
                     && ui::button(ui, "Download & install update", ui::ButtonKind::Primary)
                 {
                     app.update.download_and_install(&ctx, VERSION);
@@ -339,6 +427,22 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
                     )
                     .font(body(12.0))
                     .color(TEXT_DIM),
+                );
+            } else if !digest_ok {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "This release doesn't publish a SHA-256 digest for the installer, so Liora won't download it automatically — use the release page instead.",
+                    )
+                    .font(body(12.0))
+                    .color(SOLAR),
+                );
+            } else {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("The download will be verified against the release's SHA-256 digest before it is offered.")
+                        .font(body(12.0))
+                        .color(ION),
                 );
             }
         }

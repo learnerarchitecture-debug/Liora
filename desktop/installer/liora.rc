@@ -1,0 +1,30 @@
+// Win32 resources for liora-desktop.exe (compiled by desktop/build.rs with rc.exe).
+// The icon enables Start Menu / desktop shortcuts to show the Liora mark even
+// when they point at the executable instead of a loose .ico file.
+
+1 ICON "liora.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Ayush Gupta"
+      VALUE "FileDescription", "Liora - private LAN file transfer"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "InternalName", "liora-desktop"
+      VALUE "OriginalFilename", "liora-desktop.exe"
+      VALUE "ProductName", "Liora"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

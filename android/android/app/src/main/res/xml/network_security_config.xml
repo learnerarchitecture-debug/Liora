@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Liora never talks cleartext HTTP: the LAN transport is TLS 1.3 in Rust
+     and update checks use HTTPS to GitHub. Disallow cleartext app-wide as
+     defense in depth (doc 05/11). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

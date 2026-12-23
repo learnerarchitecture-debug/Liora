@@ -1,11 +1,48 @@
-# Liora CI
+# Liora CI & release tooling
 
-Placeholder for build, test, fuzz, SBOM, signing, and release workflow definitions
-(doc 12 §5). Workflows land here during Phase 0/CI setup:
+Workflows live in `.github/workflows/`:
 
-- PR/main checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  unit/integration tests, fuzz corpus replay, `cargo deny`/`cargo audit`, dependency allowlist, SBOM check.
-- Release tags (`v*`) in the protected environment: full matrix build → tests → SBOM → sign → verify →
-  draft GitHub Release → manual approval → publish (doc 12 §5.2).
+- `ci.yml` — every push to `main` and every pull request:
+  - **rust-core**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`,
+    `cargo test --workspace` (in `core/`).
+  - **desktop**: `cargo test --release --locked -p liora-desktop` and a release
+    exe build on `windows-latest` (also verifies the embedded icon resource).
+  - **android**: `flutter pub get`, `flutter analyze`, `flutter test`.
+- `release.yml` — tag push `v*` only. Builds the Android native libraries +
+  release APK, the Windows desktop exe and Inno Setup installer, runs the test
+  suites, optionally Authenticode-signs the exe/installer, generates
+  `liora-sbom.cdx.json`, `SHA256SUMS` and release notes, then creates a
+  **draft** GitHub Release. A maintainer reviews artifacts/signatures and
+  publishes the draft manually. Signing secrets are scoped to this workflow.
 
-No workflow may run with signing credentials outside the protected release environment (doc 12 §5.4).
+Scripts (run locally too, Node 20+):
+
+| Script | Purpose |
+|--------|---------|
+| `node ci/generate-sbom.mjs [out] [version]` | CycloneDX 1.5 SBOM from `core/Cargo.lock`, `desktop/Cargo.lock`, `android/pubspec.lock` (offline, deterministic order). |
+| `node ci/checksums.mjs [dir]` | Writes sorted `SHA256SUMS` (`<hex>  <name>`) for release assets in `dir`. |
+| `node ci/release-notes.mjs <version> [out]` | Extracts the matching `CHANGELOG.md` section for the release body. |
+| `ci/sign-windows.ps1 -Files <paths>` | Authenticode sign (SHA-256 + RFC 3161 timestamp) and verify with `signtool.exe`. |
+
+Signing secrets expected by `release.yml` (repository → Settings → Secrets):
+
+- Android: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Without them the release job
+  warns and falls back to the debug key — **not** a publishable final build.
+  Locally, use `android/android/key.properties` (git-ignored) or the matching
+  `LIORA_KEYSTORE_*` environment variables with the same keys.
+- Windows: `LIORA_WINDOWS_CERT_PFX_BASE64` + `LIORA_WINDOWS_PFX_PASSWORD`, or
+  `LIORA_WINDOWS_CERT_THUMBPRINT` for a certificate already in the runner's
+  store. Without them the draft release artifacts are unsigned and the job
+  warns.
+
+Notes:
+
+- The local Gradle wrapper URL in
+  `android/android/gradle/wrapper/gradle-wrapper.properties` points at a
+  developer-machine file; `release.yml` rewrites it to the official
+  `https://services.gradle.org/distributions/gradle-9.5.0-bin.zip` before
+  Gradle runs. Keep this rewrite in any future workflow that invokes Gradle.
+- `android/tool/build_native.ps1` is portable: it only adds `E:\devtools`
+  paths when they exist and honors `ANDROID_HOME`/`ANDROID_NDK_HOME`/
+  `ANDROID_NDK_VERSION` (set by CI).

@@ -2,6 +2,7 @@ package app.liora
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -12,8 +13,12 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -25,6 +30,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
@@ -61,9 +67,104 @@ class MainActivity : FlutterActivity() {
      */
     private var multicastLock: WifiManager.MulticastLock? = null
 
+    /**
+     * Files shared into Liora from other apps via the Android Share Sheet
+     * (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`). Drained by `takeSharedFiles`,
+     * which caches them into the private outbox for the sender flow.
+     */
+    private val pendingShares = CopyOnWriteArrayList<Uri>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         acquireMulticastLock()
+        collectSharedIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        collectSharedIntent(intent)
+    }
+
+    /** Remember content URIs from an incoming share intent (deduplicated). */
+    private fun collectSharedIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val found = ArrayList<Uri>()
+        try {
+            @Suppress("DEPRECATION")
+            if (action == Intent.ACTION_SEND) {
+                @Suppress("DEPRECATION")
+                (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { found.add(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { found.addAll(it) }
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val clip = intent.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { found.add(it) }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        for (uri in found) {
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "content" && scheme != "file") continue
+            if (!pendingShares.contains(uri)) pendingShares.add(uri)
+        }
+    }
+
+    /** Best-effort display name for a shared URI (never loads file content). */
+    private fun sharedDisplayName(uri: Uri): String {
+        if (uri.scheme == "file") {
+            return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "shared_file"
+        }
+        try {
+            applicationContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val last = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+        return if (last.isNullOrBlank()) "shared_file" else last
+    }
+
+    /**
+     * Copy any pending shared files into the private outbox and return the
+     * same JSON shape as `cacheFiles`: `{ "files": [...], "failed": [...] }`.
+     */
+    private fun takeSharedFiles(): String {
+        if (pendingShares.isEmpty()) {
+            return JSONObject().put("files", JSONArray()).put("failed", JSONArray()).toString()
+        }
+        val taken = ArrayList<Uri>(pendingShares)
+        pendingShares.clear()
+        val items = JSONArray()
+        for (uri in taken) {
+            items.put(
+                JSONObject()
+                    .put("uri", uri.toString())
+                    .put("name", sharedDisplayName(uri))
+            )
+        }
+        return cacheFiles(items.toString())
     }
 
     override fun onResume() {
@@ -117,6 +218,14 @@ class MainActivity : FlutterActivity() {
                         } else {
                             dispatch(result, cacheExecutor, "CACHE_FAILED") { cacheFiles(payload) }
                         }
+                    "cacheDirectory" ->
+                        if (payload == null) {
+                            result.error("INVALID_ARGS", "cacheDirectory expects a JSON string", null)
+                        } else {
+                            dispatch(result, cacheExecutor, "CACHE_FAILED") { cacheDirectory(payload) }
+                        }
+                    "takeSharedFiles" ->
+                        dispatch(result, cacheExecutor, "SHARE_FAILED") { takeSharedFiles() }
                     else -> result.notImplemented()
                 }
             }
@@ -134,6 +243,39 @@ class MainActivity : FlutterActivity() {
                             result.error("INVALID_ARGS", "installApk expects a file path", null)
                         } else {
                             result.success(installApk(path))
+                        }
+                    }
+                    "setSecureScreen" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        runOnUiThread {
+                            try {
+                                if (enabled) {
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                } else {
+                                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                }
+                                result.success(true)
+                            } catch (_: Throwable) {
+                                result.success(false)
+                            }
+                        }
+                    }
+                    "updateTransferNotification" -> {
+                        val active = call.argument<Boolean>("active") ?: false
+                        val title = call.argument<String>("title") ?: "Liora transfer"
+                        val text = call.argument<String>("text") ?: ""
+                        val progress = call.argument<Int>("progress") ?: -1
+                        val requestPermission = call.argument<Boolean>("requestPermission") ?: false
+                        runOnUiThread {
+                            result.success(
+                                updateTransferNotification(
+                                    active,
+                                    title,
+                                    text,
+                                    progress,
+                                    requestPermission,
+                                )
+                            )
                         }
                     }
                     else -> result.notImplemented()
@@ -213,6 +355,40 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Start/update or stop [TransferService] for an in-flight session. Asks
+     * for the Android 13+ notification permission once when a session starts;
+     * the transfer works even if the user declines.
+     */
+    private fun updateTransferNotification(
+        active: Boolean,
+        title: String,
+        text: String,
+        progress: Int,
+        requestPermission: Boolean,
+    ): Boolean {
+        return try {
+            if (!active) {
+                stopService(Intent(this, TransferService::class.java))
+                return true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && requestPermission &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4021)
+            }
+            val intent = Intent(this, TransferService::class.java).apply {
+                putExtra(TransferService.EXTRA_TITLE, title)
+                putExtra(TransferService.EXTRA_TEXT, text)
+                putExtra(TransferService.EXTRA_PROGRESS, progress)
+            }
+            ContextCompat.startForegroundService(this, intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun dispatch(
         result: MethodChannel.Result,
         executor: java.util.concurrent.Executor,
@@ -274,6 +450,137 @@ class MainActivity : FlutterActivity() {
             }
         }
         return JSONObject().put("files", files).put("failed", failed).toString()
+    }
+
+    /** Best-effort display name of a SAF directory tree. */
+    private fun treeDisplayName(resolver: ContentResolver, treeUri: Uri): String {
+        try {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            resolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val name = cursor.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val last = treeUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+        return if (last.isNullOrBlank()) "folder" else last
+    }
+
+    /**
+     * Copies a SAF directory tree (from `FilePicker.pickDirectory()`) into the
+     * app-private outbox, preserving the folder structure, and returns the
+     * root directory path so the Rust engine can walk it like a local folder.
+     *
+     * Payload: `{"uri": "content://...", "name": "Optional folder name"}`.
+     * Result: same JSON shape as `cacheFiles`, with the root directory entry
+     * carrying `"dir": true` and the total size of its files.
+     */
+    private fun cacheDirectory(payload: String): String {
+        val json = JSONObject(payload)
+        val uriStr = json.optString("uri", "").trim()
+        val requested = json.optString("name", "").trim()
+        val files = JSONArray()
+        val failed = JSONArray()
+        if (uriStr.isEmpty()) {
+            failed.put(requested.ifEmpty { "folder" })
+            return JSONObject().put("files", files).put("failed", failed).toString()
+        }
+        val resolver = applicationContext.contentResolver
+        val outRoot = File(applicationContext.cacheDir, "liora_outbox").apply { mkdirs() }
+        try {
+            val treeUri = Uri.parse(uriStr)
+            val rootName = sanitizeFileName(requested.ifEmpty { treeDisplayName(resolver, treeUri) })
+                .ifEmpty { "folder" }
+            val target = uniqueDir(outRoot, rootName)
+            if (!target.mkdirs()) throw IllegalStateException("Cannot create $target")
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val stats = longArrayOf(0L, 0L) // entries, bytes
+            copyTree(resolver, treeUri, docId, target, 0, stats)
+            files.put(
+                JSONObject()
+                    .put("path", target.absolutePath)
+                    .put("name", target.name)
+                    .put("size", stats[1])
+                    .put("dir", true)
+            )
+        } catch (t: Throwable) {
+            failed.put(requested.ifEmpty { uriStr })
+        }
+        return JSONObject().put("files", files).put("failed", failed).toString()
+    }
+
+    /**
+     * Recursively copies the children of SAF document [parentId] into
+     * [targetDir]. Skips individual unreadable files; caps depth/entry count so
+     * a malformed provider cannot make the app spin forever.
+     */
+    private fun copyTree(
+        resolver: ContentResolver,
+        treeUri: Uri,
+        parentId: String,
+        targetDir: File,
+        depth: Int,
+        stats: LongArray,
+    ) {
+        if (depth > 32) throw IllegalStateException("Folder is nested too deeply")
+        if (stats[0] > MAX_FOLDER_ENTRIES) throw IllegalStateException("Folder has too many items")
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        val children = ArrayList<Triple<String, String, String>>()
+        resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                val name = cursor.getString(1) ?: "item"
+                val mime = cursor.getString(2) ?: ""
+                children.add(Triple(id, name, mime))
+            }
+        }
+        for ((id, name, mime) in children) {
+            stats[0]++
+            if (stats[0] > MAX_FOLDER_ENTRIES) throw IllegalStateException("Folder has too many items")
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                val sub = uniqueDir(targetDir, sanitizeFileName(name).ifEmpty { "folder" })
+                if (sub.mkdirs()) copyTree(resolver, treeUri, id, sub, depth + 1, stats)
+                continue
+            }
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+            try {
+                val input = resolver.openInputStream(docUri) ?: continue
+                val safeName = sanitizeFileName(name).ifEmpty { "file_${stats[0]}" }
+                val out = uniqueFile(targetDir, safeName)
+                input.use { ins ->
+                    FileOutputStream(out).use { outs -> copyStream(ins, outs) }
+                }
+                stats[1] += out.length()
+            } catch (_: Throwable) {
+                // Skip a single unreadable file; the rest of the folder still copies.
+            }
+        }
+    }
+
+    /** First non-colliding directory in [dir] for [name] ("name", "name (1)", ...). */
+    private fun uniqueDir(dir: File, name: String): File {
+        val first = File(dir, name)
+        if (!first.exists()) return first
+        var index = 1
+        while (true) {
+            val candidate = File(dir, "$name ($index)")
+            if (!candidate.exists()) return candidate
+            index++
+        }
     }
 
     /** First non-colliding file in [dir] for [name] ("name", "name (1)", ...). */
@@ -519,5 +826,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val MEDIA_CHANNEL = "app.liora/media"
         private const val PLATFORM_CHANNEL = "app.liora/platform"
+        private const val MAX_FOLDER_ENTRIES = 50_000L
     }
 }

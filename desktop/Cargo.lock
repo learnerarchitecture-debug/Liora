@@ -2108,7 +2108,9 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "webpki-roots",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

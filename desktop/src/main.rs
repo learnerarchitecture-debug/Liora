@@ -8,6 +8,7 @@
 mod app;
 mod engine;
 mod model;
+mod prefs;
 mod screens;
 mod theme;
 mod ui;

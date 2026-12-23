@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -28,11 +29,51 @@ class AppVersionInfo {
 }
 
 class UpdateAsset {
-  const UpdateAsset({required this.name, required this.url, required this.size});
+  const UpdateAsset({
+    required this.name,
+    required this.url,
+    required this.size,
+    this.digest,
+  });
 
   final String name;
   final String url;
   final int size;
+
+  /// Raw GitHub `digest` field (e.g. `sha256:<64 hex chars>`), when published.
+  final String? digest;
+
+  /// Lowercase hex SHA-256 digest, or `null` when missing/malformed.
+  /// Downloads fail closed unless this is non-null.
+  String? get digestHex => parseSha256Digest(digest);
+}
+
+/// Parse GitHub's asset `digest` field (`sha256:<64 hex chars>`) into a
+/// lowercase hex string. Anything else yields `null` so callers fail closed.
+String? parseSha256Digest(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  final colon = trimmed.indexOf(':');
+  if (colon <= 0) return null;
+  final algorithm = trimmed.substring(0, colon).toLowerCase();
+  if (algorithm != 'sha256') return null;
+  final hex = trimmed.substring(colon + 1).trim();
+  if (hex.length != 64 || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hex)) {
+    return null;
+  }
+  return hex.toLowerCase();
+}
+
+class _DigestCollector implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
 }
 
 class UpdateRelease {
@@ -288,6 +329,7 @@ UpdateRelease _parseRelease(Map<dynamic, dynamic> map) {
       final name = item['name'];
       final url = item['browser_download_url'];
       final size = item['size'];
+      final digest = item['digest'];
       if (name is String &&
           url is String &&
           url.startsWith('https://') &&
@@ -297,6 +339,7 @@ UpdateRelease _parseRelease(Map<dynamic, dynamic> map) {
             name: name,
             url: url,
             size: size is num ? size.toInt() : 0,
+            digest: digest is String ? digest.trim() : null,
           ),
         );
       }
@@ -338,6 +381,12 @@ class UpdateDownloadTask {
     File? part;
     try {
       if (_cancelled) throw const UpdateCancelled();
+      final expectedDigest = asset.digestHex;
+      if (expectedDigest == null) {
+        throw const UpdateException(
+          "This release doesn't publish a SHA-256 digest for the update, so Liora won't download it automatically. Use the release page instead.",
+        );
+      }
       final directory = await getTemporaryDirectory();
       final updatesDir = Directory(
         '${directory.path}${Platform.pathSeparator}updates',
@@ -367,10 +416,13 @@ class UpdateDownloadTask {
           : (asset.size > 0 ? asset.size : 0);
       sink = partFile.openWrite();
       var received = 0;
+      final digestCollector = _DigestCollector();
+      final hashSink = sha256.startChunkedConversion(digestCollector);
       final stopwatch = Stopwatch()..start();
       var lastReportedMs = -1000;
       await for (final chunk in response.timeout(const Duration(seconds: 30))) {
         if (_cancelled) throw const UpdateCancelled();
+        hashSink.add(chunk);
         sink.add(chunk);
         received += chunk.length;
         final elapsed = stopwatch.elapsedMilliseconds;
@@ -383,10 +435,17 @@ class UpdateDownloadTask {
       await sink.flush();
       await sink.close();
       sink = null;
+      hashSink.close();
       if (_cancelled) throw const UpdateCancelled();
       if (expected > 0 && received != expected) {
         throw UpdateException(
           'The update download was incomplete ($received of $expected bytes).',
+        );
+      }
+      final actualDigest = digestCollector.value?.toString();
+      if (actualDigest == null || actualDigest != expectedDigest) {
+        throw const UpdateException(
+          'The update failed its SHA-256 check and was discarded. Try again, or download it from the release page.',
         );
       }
       if (await target.exists()) await target.delete();

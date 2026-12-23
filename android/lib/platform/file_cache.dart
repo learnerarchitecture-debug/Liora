@@ -3,22 +3,31 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// A file copied into the app-private outbox, ready for the engine to send.
+/// A file or folder copied into the app-private outbox, ready for the engine
+/// to send.
 @immutable
 class CachedFile {
-  const CachedFile({required this.path, required this.name, required this.size});
+  const CachedFile({
+    required this.path,
+    required this.name,
+    required this.size,
+    this.isDirectory = false,
+  });
 
   final String path;
   final String name;
   final int size;
+  final bool isDirectory;
 }
 
-/// Bridge to `MainActivity.cacheFiles` on the `app.liora/media` channel.
+/// Bridge to `MainActivity.cacheFiles` / `cacheDirectory` on the
+/// `app.liora/media` channel.
 ///
 /// The Rust engine reads real filesystem paths, but Android's picker hands out
 /// SAF `content://` URIs. This copies each pick into a private outbox directory
 /// (streaming, 64 KiB chunks — never whole-file in memory) and returns the
-/// resulting paths for [`EngineController.addPickedFiles`].
+/// resulting paths for [`EngineController.addPickedFiles`]. Folders are copied
+/// recursively with their structure preserved.
 class FileCache {
   const FileCache._();
 
@@ -41,6 +50,34 @@ class FileCache {
     } on MissingPluginException {
       return const <CachedFile>[];
     }
+    return _parseCached(raw);
+  }
+
+  /// Copy a SAF directory tree ([uri] from `FilePicker.pickDirectory()`) into
+  /// the outbox, preserving its structure, and return its root directory.
+  /// Returns `null` when the folder could not be prepared.
+  static Future<CachedFile?> cacheDirectory({
+    required String uri,
+    String? name,
+  }) async {
+    if (uri.isEmpty) return null;
+    final payload = jsonEncode(<String, String>{
+      'uri': uri,
+      if (name != null && name.isNotEmpty) 'name': name,
+    });
+    final String? raw;
+    try {
+      raw = await _channel.invokeMethod<String>('cacheDirectory', payload);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+    final parsed = _parseCached(raw);
+    return parsed.isEmpty ? null : parsed.first;
+  }
+
+  static List<CachedFile> _parseCached(String? raw) {
     if (raw == null || raw.isEmpty) return const <CachedFile>[];
     final decoded = jsonDecode(raw);
     if (decoded is! Map) return const <CachedFile>[];
@@ -55,6 +92,7 @@ class FileCache {
             path: path,
             name: (entry['name'] ?? '').toString(),
             size: (entry['size'] as num?)?.toInt() ?? 0,
+            isDirectory: entry['dir'] == true,
           ));
         }
       }

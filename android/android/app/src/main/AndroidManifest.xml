@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- User-initiated updates: hand a downloaded APK to Android's installer -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Foreground transfer service + progress notification (doc 03) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Wi-Fi / LAN discovery on Android 13+ (never used for location) -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
@@ -39,7 +43,14 @@
         android:label="Liora"
         android:allowBackup="false"
         android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/data_extraction_rules">
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false">
+        <!-- Keeps an in-flight session alive while the screen is off. -->
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Exposes only cacheDir/updates/* to Android's package installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -66,6 +77,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Share Sheet: "Share with Liora" queues shared files for sending. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
         <!-- Required by the Flutter engine for text processing (kept from template). -->

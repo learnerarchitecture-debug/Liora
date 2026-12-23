@@ -28,7 +28,10 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                         if ui::button(ui, "Choose files…", ui::ButtonKind::Secondary) {
                             app.choose_files();
                         }
-                        if !app.snap.outgoing.is_empty()
+                        if ui::button(ui, "Choose folder…", ui::ButtonKind::Secondary) {
+                            app.choose_folder();
+                        }
+                        if !app.selected_paths.is_empty()
                             && ui::button(ui, "Clear", ui::ButtonKind::Ghost)
                         {
                             app.clear_outgoing();
@@ -37,14 +40,14 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 });
                 ui.add_space(4.0);
 
-                let outgoing = app.snap.outgoing.clone();
-                if outgoing.is_empty() {
+                let selected = app.selected_paths.clone();
+                if selected.is_empty() && app.snap.outgoing.is_empty() {
                     ui::soft_card(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui::empty_state(
                             ui,
-                            "No files selected yet",
-                            "Choose files, or drag and drop them anywhere in this window.",
+                            "Nothing selected yet",
+                            "Choose files or a folder, or drag and drop them anywhere in this window. Folders are sent with their structure intact.",
                         );
                     });
                 } else {
@@ -55,49 +58,67 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            let can_remove = app.selected_paths.len() == outgoing.len();
                             egui::ScrollArea::vertical()
                                 .id_salt("outgoing-files")
                                 .max_height(186.0)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
-                                    for (i, file) in outgoing.iter().enumerate() {
+                                    for (i, path) in selected.iter().enumerate() {
+                                        let is_dir = path.is_dir();
+                                        let name = path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                                        let meta = if is_dir {
+                                            "Folder".to_string()
+                                        } else {
+                                            match std::fs::metadata(path) {
+                                                Ok(m) => ui::format_bytes(m.len()),
+                                                Err(_) => String::new(),
+                                            }
+                                        };
                                         ui.horizontal(|ui| {
                                             let (rect, _) =
                                                 ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
-                                            ui::paint_icon(ui.painter(), Icon::File, rect, SKY);
+                                            ui::paint_icon(
+                                                ui.painter(),
+                                                if is_dir { Icon::Folder } else { Icon::File },
+                                                rect,
+                                                if is_dir { IRIS_HOVER } else { SKY },
+                                            );
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(ui::short_text(&file.name, 64))
+                                                    RichText::new(ui::short_text(&name, 64))
                                                         .font(body(13.5))
                                                         .color(TEXT),
                                                 )
                                                 .truncate(),
                                             )
-                                            .on_hover_text(ui::clean_text(&file.name));
+                                            .on_hover_text(ui::clean_text(&name));
                                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                if can_remove
-                                                    && ui::button(ui, "Remove", ui::ButtonKind::Ghost)
-                                                {
+                                                if ui::button(ui, "Remove", ui::ButtonKind::Ghost) {
                                                     app.remove_outgoing_at(i);
                                                 }
-                                                ui.label(
-                                                    RichText::new(ui::format_bytes(file.size))
-                                                        .font(mono(12.5))
-                                                        .color(TEXT_SECONDARY),
-                                                );
+                                                if !meta.is_empty() {
+                                                    ui.label(
+                                                        RichText::new(meta)
+                                                            .font(mono(12.5))
+                                                            .color(TEXT_SECONDARY),
+                                                    );
+                                                }
                                             });
                                         });
                                     }
                                 });
                         });
                     ui.add_space(8.0);
+                    let items = selected.len().max(app.snap.outgoing.len());
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "{} file{} selected",
-                                outgoing.len(),
-                                if outgoing.len() == 1 { "" } else { "s" }
+                                "{} item{} selected",
+                                items,
+                                if items == 1 { "" } else { "s" }
                             ))
                             .font(strong(13.5))
                             .color(TEXT),
@@ -109,7 +130,10 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                                 .color(ION),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui::link_button(ui, "Add more…", SKY) {
+                            if ui::link_button(ui, "Add folder…", SKY) {
+                                app.choose_folder();
+                            }
+                            if ui::link_button(ui, "Add files…", SKY) {
                                 app.choose_files();
                             }
                         });
@@ -142,8 +166,11 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                         .wrap(),
                     );
                     ui.add_space(12.0);
-                    let count = app.snap.outgoing.len();
-                    let has_files = count > 0;
+                    let count = app
+                        .selected_paths
+                        .len()
+                        .max(app.snap.outgoing.len());
+                    let has_files = count > 0 || !app.selected_paths.is_empty();
                     ui::soft_card(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
@@ -157,7 +184,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                             if has_files {
                                 ui.label(
                                     RichText::new(format!(
-                                        "{} file{} queued · {}",
+                                        "{} item{} queued · {}",
                                         count,
                                         if count == 1 { "" } else { "s" },
                                         ui::format_bytes(app.snap.outgoing_bytes)
@@ -167,7 +194,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                                 );
                             } else {
                                 ui.label(
-                                    RichText::new("Choose at least one file above first.")
+                                    RichText::new("Choose at least one file or folder above first.")
                                         .font(strong(13.0))
                                         .color(SOLAR),
                                 );

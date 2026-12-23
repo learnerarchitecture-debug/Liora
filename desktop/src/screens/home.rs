@@ -65,7 +65,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                             ui,
                             Icon::Send,
                             "Send files",
-                            "Choose files, then show a QR or code to the receiver.",
+                            "Choose files or a folder, then show a QR or code to the receiver.",
                             IRIS,
                             SKY,
                         ) {

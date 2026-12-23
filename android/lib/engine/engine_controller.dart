@@ -7,21 +7,29 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../platform/media_import.dart';
+import '../platform/transfer_notification.dart';
 import 'demo_transport.dart';
 import 'models.dart';
 import 'transport.dart';
 
 enum EngineStatus { loading, ready, unavailable }
 
-/// A file picked by the user on this device. [path] is the cached/local path
-/// handed to the engine via `add_outgoing`.
+/// A file or folder picked by the user on this device. [path] is the
+/// cached/local path handed to the engine via `add_outgoing`. Folders are
+/// walked by the engine with their structure preserved.
 @immutable
 class PickedFile {
-  const PickedFile({required this.path, required this.name, required this.size});
+  const PickedFile({
+    required this.path,
+    required this.name,
+    required this.size,
+    this.isDirectory = false,
+  });
 
   final String path;
   final String name;
   final int size;
+  final bool isDirectory;
 }
 
 enum ImportPhase { none, importing, done, fallback }
@@ -294,7 +302,10 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   void _startPolling() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(pollInterval, (_) {
-      if (_lifecycle == AppLifecycleState.resumed) _refresh();
+      // Keep polling while a session is active even if the screen is off /
+      // app is backgrounded, so the foreground notification stays current.
+      final activeSession = !_snapshot.isIdle && !_snapshot.isTerminal;
+      if (_lifecycle == AppLifecycleState.resumed || activeSession) _refresh();
     });
   }
 
@@ -340,6 +351,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
     if (next.phase == 'completed' && next.localRole == 'receiver') {
       _maybeImport(next);
     }
+    if (!_demo) TransferNotifications.sync(next);
     _notify();
   }
 

@@ -4,6 +4,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
 import '../engine/models.dart';
+import '../platform/secure_screen.dart';
 import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
 import '../utils/format.dart';
@@ -33,6 +34,10 @@ class SessionScreen extends StatefulWidget {
 }
 
 class _SessionScreenState extends State<SessionScreen> {
+  /// Capture shield (FLAG_SECURE) currently applied while the QR/code offer
+  /// is on screen. Cleared as soon as pairing material is no longer shown.
+  bool _secure = false;
+
   @override
   void initState() {
     super.initState();
@@ -42,6 +47,10 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void dispose() {
     SessionScreen.isOpen = false;
+    if (_secure) {
+      _secure = false;
+      setSecureScreen(false);
+    }
     super.dispose();
   }
 
@@ -58,6 +67,13 @@ class _SessionScreenState extends State<SessionScreen> {
   Widget build(BuildContext context) {
     final engine = EngineScope.of(context);
     final snap = engine.snapshot;
+    final shouldSecure = snap.isOffer;
+    if (shouldSecure != _secure) {
+      _secure = shouldSecure;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setSecureScreen(shouldSecure);
+      });
+    }
     return Scaffold(
       body: AmbientBackground(
         child: SafeArea(

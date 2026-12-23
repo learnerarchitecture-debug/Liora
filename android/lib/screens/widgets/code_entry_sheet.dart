@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../engine/engine_scope.dart';
+import '../../platform/secure_screen.dart';
 import '../../theme/liora_theme.dart';
 import '../../theme/liora_tokens.g.dart';
 import '../../utils/format.dart';
@@ -48,7 +49,15 @@ class _CodeEntrySheetState extends State<_CodeEntrySheet> {
   bool get _ready => rawCode(_code.text).length == 8;
 
   @override
+  void initState() {
+    super.initState();
+    // Hide the one-time code from screenshots/recording while being typed.
+    setSecureScreen(true);
+  }
+
+  @override
   void dispose() {
+    setSecureScreen(false);
     _code.dispose();
     _focus.dispose();
     super.dispose();

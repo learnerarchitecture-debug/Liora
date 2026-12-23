@@ -16,6 +16,9 @@ android/android/app/profile/
 android/android/app/release/
 *.jks
 *.keystore
+# Release signing secrets (see android/android/app/build.gradle.kts)
+android/key.properties
+android/android/key.properties
 
 # Rust FFI native libs for Android — reproducible via android/tool/build_native.ps1
 android/android/app/src/main/jniLibs/

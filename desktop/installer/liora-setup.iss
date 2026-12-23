@@ -10,7 +10,10 @@
 ; (Windows VC++ runtime is assumed present, as on any dev machine).
 
 #define MyAppName "Liora"
-#define MyAppVersion "0.1.0"
+; Release builds may override with ISCC /DMyAppVersion=0.2.0.
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.0"
+#endif
 #define MyAppPublisher "Ayush Gupta"
 #define MyAppExeName "liora-desktop.exe"
 #define MyAppURL "https://github.com/learnerarchitecture-debug/Liora"
@@ -31,7 +34,7 @@ OutputDir=..\..\dist
 OutputBaseFilename=Liora-Setup-{#MyAppVersion}
 SetupIconFile=liora.ico
 UninstallDisplayName={#MyAppName}
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\liora.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -52,13 +55,16 @@ Name: "firewall"; Description: "Allow Liora through Windows Firewall so nearby d
 [Files]
 ; The native executable (built by `cargo build --release`).
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Multi-size app icon: shortcuts point at this file so the mark is always
+; shown even if the shell hasn't refreshed the exe's embedded icon cache.
+Source: "liora.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; Optional brand artwork next to the install (skipped if absent).
 Source: "..\..\brand\exports\png\liora-app-icon-512.png"; DestDir: "{app}"; DestName: "liora-app-icon.png"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\liora.ico"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; IconFilename: "{app}\liora.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\liora.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent

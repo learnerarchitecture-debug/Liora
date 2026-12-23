@@ -5,7 +5,6 @@ import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
 import '../engine/models.dart';
 import '../platform/file_cache.dart';
-import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
 import '../utils/format.dart';
 import '../widgets/ambient_background.dart';
@@ -16,7 +15,8 @@ import 'pairing_actions.dart';
 import 'session_screen.dart';
 import 'widgets/code_entry_sheet.dart';
 
-/// Sender entry point: choose files, then show a QR/code or join the receiver.
+/// Sender entry point: choose files or folders, then show a QR/code or join
+/// the receiver.
 class SendScreen extends StatefulWidget {
   const SendScreen({super.key});
 
@@ -26,12 +26,17 @@ class SendScreen extends StatefulWidget {
 
 class _SendScreenState extends State<SendScreen> {
   bool _picking = false;
+  bool _filesBusy = false;
+  bool _folderBusy = false;
   bool _working = false;
 
   Future<void> _pickFiles() async {
     if (_picking) return;
     final engine = EngineScope.of(context);
-    setState(() => _picking = true);
+    setState(() {
+      _picking = true;
+      _filesBusy = true;
+    });
     try {
       // file_picker 13.x: static `FilePicker.pickFiles()` returns the list
       // directly; on Android the entries are SAF `content://` URIs, so use
@@ -57,7 +62,13 @@ class _SendScreenState extends State<SendScreen> {
         return;
       }
       final error = await engine.addPickedFiles(<PickedFile>[
-        for (final c in cached) PickedFile(path: c.path, name: c.name, size: c.size),
+        for (final c in cached)
+          PickedFile(
+            path: c.path,
+            name: c.name,
+            size: c.size,
+            isDirectory: c.isDirectory,
+          ),
       ]);
       if (!mounted) return;
       if (error != null) showLioraSnack(context, error, error: true);
@@ -67,6 +78,52 @@ class _SendScreenState extends State<SendScreen> {
       if (mounted) {
         setState(() {
           _picking = false;
+          _filesBusy = false;
+          _working = false;
+        });
+      }
+    }
+  }
+
+  /// Pick a folder through Android's directory picker, copy its tree into the
+  /// private outbox (structure preserved), and queue the folder for sending.
+  Future<void> _pickFolder() async {
+    if (_picking) return;
+    final engine = EngineScope.of(context);
+    setState(() {
+      _picking = true;
+      _folderBusy = true;
+    });
+    try {
+      final uri = await FilePicker.pickDirectory(
+        dialogTitle: 'Choose a folder to send',
+      );
+      if (uri == null) return;
+      if (!mounted) return;
+      setState(() => _working = true);
+      final cached = await FileCache.cacheDirectory(uri: uri.toString());
+      if (!mounted) return;
+      if (cached == null) {
+        showLioraSnack(context, 'Could not prepare the selected folder.', error: true);
+        return;
+      }
+      final error = await engine.addPickedFiles(<PickedFile>[
+        PickedFile(
+          path: cached.path,
+          name: cached.name,
+          size: cached.size,
+          isDirectory: true,
+        ),
+      ]);
+      if (!mounted) return;
+      if (error != null) showLioraSnack(context, error, error: true);
+    } catch (_) {
+      if (mounted) showLioraSnack(context, 'Folder selection failed.', error: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _picking = false;
+          _folderBusy = false;
           _working = false;
         });
       }
@@ -108,8 +165,9 @@ class _SendScreenState extends State<SendScreen> {
   Widget build(BuildContext context) {
     final engine = EngineScope.of(context);
     final snap = engine.snapshot;
-    final outgoing = snap.outgoing;
-    final hasFiles = outgoing.isNotEmpty;
+    final picked = engine.pickedFiles;
+    final hasSelection = picked.isNotEmpty || snap.outgoing.isNotEmpty;
+    final itemCount = picked.isNotEmpty ? picked.length : snap.outgoing.length;
 
     return Scaffold(
       body: AmbientBackground(
@@ -118,8 +176,8 @@ class _SendScreenState extends State<SendScreen> {
             children: <Widget>[
               ScreenHeader(
                 title: 'Send files',
-                subtitle: hasFiles
-                    ? '${outgoing.length} selected · ${formatBytes(snap.outgoingBytes)}'
+                subtitle: hasSelection
+                    ? '$itemCount selected · ${formatBytes(snap.outgoingBytes)}'
                     : 'Choose what to send',
                 onBack: () => Navigator.of(context).maybePop(),
               ),
@@ -128,7 +186,7 @@ class _SendScreenState extends State<SendScreen> {
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(
                       LioraSpacing.screen, 8, LioraSpacing.screen, 32),
-                  child: hasFiles ? _selection(context, engine, snap) : _empty(context),
+                  child: hasSelection ? _selection(context, engine, snap) : _empty(context),
                 ),
               ),
             ],
@@ -144,19 +202,53 @@ class _SendScreenState extends State<SendScreen> {
       child: EmptyState(
         icon: Icons.arrow_upward_rounded,
         title: 'No files selected',
-        message: 'Pick photos, documents or folders to send. Everything stays on your LAN — nothing is uploaded.',
-        action: BeamButton(
-          label: 'Choose files',
-          icon: Icons.add_photo_alternate_outlined,
-          busy: _picking || _working,
-          onPressed: _pickFiles,
+        message:
+            'Pick photos, documents or a whole folder to send. Folders keep their structure. Everything stays on your LAN — nothing is uploaded.',
+        action: Column(
+          children: <Widget>[
+            BeamButton(
+              label: 'Choose files',
+              icon: Icons.add_photo_alternate_outlined,
+              busy: _picking && _filesBusy,
+              onPressed: _pickFiles,
+            ),
+            const SizedBox(height: 12),
+            SurfaceButton(
+              label: 'Choose folder',
+              icon: Icons.folder_outlined,
+              busy: _picking && _folderBusy,
+              onPressed: _pickFolder,
+            ),
+          ],
         ),
       ),
     );
   }
 
   Widget _selection(BuildContext context, EngineController engine, LioraSnapshot snap) {
-    final outgoing = snap.outgoing;
+    final picked = engine.pickedFiles;
+    // Show the top-level picks (files/folders) so a folder is one removable
+    // row; fall back to the engine's expanded list if local picks are empty.
+    final rows = picked.isNotEmpty
+        ? <({int index, String name, int size, bool isDir})>[
+            for (var i = 0; i < picked.length; i++)
+              (
+                index: i,
+                name: picked[i].name,
+                size: picked[i].size,
+                isDir: picked[i].isDirectory,
+              ),
+          ]
+        : <({int index, String name, int size, bool isDir})>[
+            for (var i = 0; i < snap.outgoing.length; i++)
+              (
+                index: i,
+                name: snap.outgoing[i].name,
+                size: snap.outgoing[i].size,
+                isDir: false,
+              ),
+          ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -164,17 +256,23 @@ class _SendScreenState extends State<SendScreen> {
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             children: <Widget>[
-              for (final file in outgoing)
+              for (final row in rows)
                 FileTile(
-                  name: file.name,
-                  icon: iconForCategory('', name: file.name),
-                  meta: formatBytes(file.size),
+                  name: row.name,
+                  icon: row.isDir
+                      ? Icons.folder_rounded
+                      : iconForCategory('', name: row.name),
+                  meta: row.isDir
+                      ? (row.size > 0
+                          ? 'Folder · ${formatBytes(row.size)}'
+                          : 'Folder')
+                      : formatBytes(row.size),
                   trailing: MiniIconButton(
                     icon: Icons.close_rounded,
                     tooltip: 'Remove',
                     onPressed: () => engine.removeOutgoingAt(
-                      outgoing.indexOf(file),
-                      file.name,
+                      row.index,
+                      row.name,
                     ),
                   ),
                 ),
@@ -185,8 +283,15 @@ class _SendScreenState extends State<SendScreen> {
         SurfaceButton(
           label: 'Add more files',
           icon: Icons.add_photo_alternate_outlined,
-          busy: _picking,
+          busy: _picking && _filesBusy,
           onPressed: _pickFiles,
+        ),
+        const SizedBox(height: 10),
+        SurfaceButton(
+          label: 'Add folder',
+          icon: Icons.folder_outlined,
+          busy: _picking && _folderBusy,
+          onPressed: _pickFolder,
         ),
         const SizedBox(height: 24),
         BeamButton(

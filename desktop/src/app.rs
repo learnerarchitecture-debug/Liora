@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::engine::{self, EngineHandle};
 use crate::model::Snapshot;
+use crate::prefs;
 use crate::screens;
 use crate::theme::*;
 use crate::ui::{self, Icon};
@@ -104,12 +105,19 @@ pub struct LioraApp {
     pub focus_code: bool,
     pub last_phase: String,
     pub update: update::UpdateController,
+    /// Desktop UI preferences (auto-open folder, launch at login), persisted
+    /// in the app data folder. All opt-in and off by default.
+    pub prefs: prefs::UiPrefs,
+    /// Current Windows capture-shield state (true while pairing material is
+    /// visible on screen).
+    capture_shield: bool,
 }
 
 impl LioraApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, download_root: PathBuf, alias: String) -> Self {
         install(&cc.egui_ctx);
         let engine = EngineHandle::new(data_dir, download_root, alias.clone());
+        let prefs = prefs::UiPrefs::load(&engine.data_dir);
         let snap = engine.snapshot().unwrap_or_default();
         let alias_input = if snap.local_alias.trim().is_empty() {
             alias
@@ -138,7 +146,49 @@ impl LioraApp {
             focus_code: false,
             last_phase,
             update: update::UpdateController::new(),
+            prefs,
+            capture_shield: false,
         }
+    }
+
+    /// Persist the desktop UI preferences.
+    pub fn save_prefs(&mut self) {
+        self.prefs.save(&self.engine.data_dir);
+    }
+
+    /// Opt in/out of starting Liora at sign-in, applying the OS entry and
+    /// persisting the choice. Off by default.
+    pub fn set_launch_at_login(&mut self, enabled: bool) {
+        match prefs::apply_launch_at_login(enabled) {
+            Ok(()) => {
+                self.prefs.launch_at_login = enabled;
+                self.save_prefs();
+                self.toast(
+                    ToastKind::Success,
+                    if enabled {
+                        "Liora will start when you sign in."
+                    } else {
+                        "Liora won't start automatically."
+                    },
+                );
+            }
+            Err(e) => {
+                self.toast(
+                    ToastKind::Error,
+                    format!("Couldn't update launch-at-login: {e}"),
+                );
+            }
+        }
+    }
+
+    /// Enable the OS capture shield while pairing QR/code material is visible
+    /// (doc 05/10: blocking screenshots/recording of one-time secrets).
+    fn update_capture_shield(&mut self, sensitive: bool) {
+        if self.capture_shield == sensitive {
+            return;
+        }
+        self.capture_shield = sensitive;
+        set_capture_shield(sensitive);
     }
 
     // ---------------------------------------------------------------------
@@ -176,7 +226,19 @@ impl LioraApp {
             if matches!(new_phase.as_str(), "idle" | "offer") {
                 self.session_detour = false;
             }
+            let auto_open = self.prefs.auto_open_folder
+                && new_phase == "completed"
+                && snap.local_role == "receiver";
             self.last_phase = new_phase;
+            if auto_open {
+                let root = if snap.download_root.trim().is_empty() {
+                    self.engine.download_root.clone()
+                } else {
+                    PathBuf::from(&snap.download_root)
+                };
+                let _ = std::fs::create_dir_all(&root);
+                engine::open_in_file_manager(&root, false);
+            }
         }
 
         if snap.local_alias.trim().is_empty() {
@@ -292,6 +354,18 @@ impl LioraApp {
         }
     }
 
+    /// Pick one folder to send. The engine walks it recursively, preserving the
+    /// folder structure on the receiver (empty subfolders included; symlinks
+    /// and special files are skipped).
+    pub fn choose_folder(&mut self) {
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choose a folder to send")
+            .pick_folder()
+        {
+            self.add_files(vec![folder]);
+        }
+    }
+
     pub fn add_files(&mut self, paths: Vec<PathBuf>) {
         let mut all = self.selected_paths.clone();
         let before = all.len();
@@ -323,7 +397,7 @@ impl LioraApp {
             let n = self.selected_paths.len();
             self.toast(
                 ToastKind::Info,
-                format!("{n} file{} ready to send.", if n == 1 { "" } else { "s" }),
+                format!("{n} item{} ready to send.", if n == 1 { "" } else { "s" }),
             );
         }
     }
@@ -346,8 +420,14 @@ impl LioraApp {
     // ---------------------------------------------------------------------
 
     pub fn create_offer(&mut self, role: &str) {
-        if role == "sender" && self.snap.outgoing.is_empty() {
-            self.toast(ToastKind::Error, "Choose at least one file before creating a sender offer.");
+        if role == "sender"
+            && self.snap.outgoing.is_empty()
+            && self.selected_paths.is_empty()
+        {
+            self.toast(
+                ToastKind::Error,
+                "Choose at least one file or folder before creating a sender offer.",
+            );
             return;
         }
         self.session_detour = false;
@@ -824,6 +904,8 @@ impl eframe::App for LioraApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let sensitive = self.snap.is_offer() || matches!(self.current_view(), View::Offer);
+        self.update_capture_shield(sensitive);
         self.handle_shortcuts(&ctx);
 
         egui::Panel::left("liora-nav")
@@ -871,6 +953,29 @@ impl eframe::App for LioraApp {
         ]
     }
 }
+
+/// Exclude the Liora window from screen capture while one-time pairing
+/// material (QR/code) is visible. No-op on non-Windows targets.
+#[cfg(target_os = "windows")]
+fn set_capture_shield(exclude: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetWindowDisplayAffinity,
+    };
+    // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+); WDA_NONE re-enables capture.
+    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
+    const WDA_NONE: u32 = 0;
+    let title: Vec<u16> = "Liora\0".encode_utf16().collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            let affinity = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+            let _ = SetWindowDisplayAffinity(hwnd, affinity);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_capture_shield(_exclude: bool) {}
 
 /// One rail item: painted icon + label, full-row click target, hover + selected
 /// states with a beam indicator. Keyboard users can jump via Ctrl+1..5.

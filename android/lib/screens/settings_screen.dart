@@ -121,6 +121,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final release = _availableRelease;
     final asset = release?.apkAsset;
     if (release == null || asset == null || _updateBusy) return;
+    if (asset.digestHex == null) {
+      setState(() {
+        _updateMessage =
+            "This release doesn't publish a SHA-256 digest for the APK, so Liora won't download it automatically. Use the release page instead.";
+      });
+      return;
+    }
     final task = UpdateDownloadTask();
     setState(() {
       _downloadTask = task;
@@ -622,6 +629,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final release = _availableRelease;
         if (release == null) return const SizedBox.shrink();
         final apk = release.apkAsset;
+        final digestOk = apk?.digestHex != null;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -664,13 +672,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
             const SizedBox(height: 14),
-            if (apk != null) ...<Widget>[
+            if (apk != null && digestOk) ...<Widget>[
               BeamButton(
                 label: 'Download & install update',
                 icon: Icons.system_update_alt_rounded,
                 height: 50,
                 onPressed: _downloadUpdate,
                 trailing: apk.size > 0 ? Text(formatBytes(apk.size), style: LioraText.mono.copyWith(fontSize: 11, color: LioraColors.ink950.withValues(alpha: 0.7))) : null,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'The APK is verified against the release\'s SHA-256 digest before the installer opens.',
+                style: LioraText.caption.copyWith(color: LioraColors.ion400, fontSize: 11.5),
+              ),
+              const SizedBox(height: 8),
+            ] else if (apk != null) ...<Widget>[
+              Text(
+                "This release doesn't publish a SHA-256 digest for the APK, so Liora won't download it automatically. Use the release page instead.",
+                style: LioraText.caption.copyWith(color: LioraColors.warning, fontSize: 12),
               ),
               const SizedBox(height: 8),
             ],
@@ -778,7 +797,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         );
       case _UpdatePhase.failed:
-        final canRetryDownload = _availableRelease?.apkAsset != null;
+        final canRetryDownload = _availableRelease?.apkAsset?.digestHex != null;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[

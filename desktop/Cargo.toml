@@ -33,8 +33,15 @@ qrcode = "0.15"
 # only the public Mozilla root store (webpki-roots).
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 webpki-roots = "1"
+# SHA-256 verification of downloaded release assets against the digest GitHub
+# publishes for each release asset (fail-closed update integrity, doc 12).
+sha2 = "0.10"
 # PNG decoding only: window icon + embedded brand artwork.
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Capture shield on Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 opt-level = 3

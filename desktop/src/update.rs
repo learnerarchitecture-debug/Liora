@@ -6,6 +6,11 @@
 //! `Liora/<version>` User-Agent (required by the GitHub API); there are no
 //! identifiers, cookies, accounts, background timers or telemetry. Nothing is
 //! downloaded until the user presses "Download & install update".
+//!
+//! Update integrity is fail-closed: GitHub publishes a `sha256:` digest for
+//! every release asset, and the installer is only written to disk (and only
+//! offered for launch) after its SHA-256 matches that digest. A release asset
+//! without a usable digest is never downloaded automatically.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -17,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 pub const RELEASES_PAGE: &str = "https://github.com/learnerarchitecture-debug/Liora/releases";
 const LATEST_RELEASE_API: &str =
@@ -29,6 +35,43 @@ pub struct ReleaseAsset {
     pub name: String,
     pub url: String,
     pub size: u64,
+    /// Raw GitHub `digest` field (e.g. `sha256:<hex>`), when published.
+    pub digest: Option<String>,
+}
+
+impl ReleaseAsset {
+    /// The lowercase hex SHA-256 digest GitHub publishes for this asset, or
+    /// `None` when the field is missing or malformed. Downloads are refused
+    /// unless this is `Some` (fail-closed update integrity).
+    pub fn digest_hex(&self) -> Option<String> {
+        self.digest.as_deref().and_then(parse_sha256_digest)
+    }
+}
+
+/// Parse GitHub's `digest` field (`sha256:<64 hex chars>`) into a normalized
+/// lowercase hex string. Returns `None` for anything else (other algorithms,
+/// wrong length, non-hex characters), so callers can fail closed.
+pub fn parse_sha256_digest(raw: &str) -> Option<String> {
+    let (algorithm, hex) = raw.split_once(':')?;
+    if !algorithm.eq_ignore_ascii_case("sha256") {
+        return None;
+    }
+    let hex = hex.trim();
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(hex.to_ascii_lowercase())
+}
+
+/// Hex SHA-256 of `bytes`, used to verify downloaded release assets.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -399,10 +442,17 @@ pub fn parse_release(json: &str) -> Result<ReleaseInfo, String> {
             if !url.starts_with("https://") {
                 continue;
             }
+            let digest = asset
+                .get("digest")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             assets.push(ReleaseAsset {
                 name: asset_name.to_string(),
                 url: url.to_string(),
                 size: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                digest,
             });
         }
     }
@@ -495,11 +545,18 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 }
 
 /// Download the installer to a temporary folder and return its path.
+///
+/// Fail-closed integrity: the asset must publish a usable `sha256:` digest,
+/// and the downloaded bytes must hash to exactly that digest before anything
+/// is written to disk. A mismatch or a missing digest aborts the download.
 pub fn download_installer(
     asset: &ReleaseAsset,
     current_version: &str,
     mut on_progress: impl FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, String> {
+    let expected_digest = asset.digest_hex().ok_or_else(|| {
+        "This release doesn't publish a SHA-256 digest for the installer, so Liora won't download it automatically. Use the release page instead.".to_string()
+    })?;
     let user_agent = format!("Liora/{current_version}");
     let response = https_get(
         &asset.url,
@@ -524,6 +581,13 @@ pub fn download_installer(
             response.body.len(),
             asset.size
         ));
+    }
+    let actual_digest = sha256_hex(&response.body);
+    if actual_digest != expected_digest {
+        return Err(
+            "The downloaded installer failed its SHA-256 check and was discarded. Try again, or download manually from the release page."
+                .to_string(),
+        );
     }
     let dir = std::env::temp_dir().join("liora-update");
     std::fs::create_dir_all(&dir)
@@ -986,5 +1050,62 @@ mod tests {
         assert_eq!(safe_installer_name("Liora-Setup-0.2.0-x64.exe"), "Liora-Setup-0.2.0-x64.exe");
         assert_eq!(safe_installer_name("../../evil.exe"), "evil.exe");
         assert_eq!(safe_installer_name(""), "Liora-Setup.exe");
+    }
+
+    #[test]
+    fn parses_sha256_digests_fail_closed() {
+        let hex = "a".repeat(64);
+        assert_eq!(
+            parse_sha256_digest(&format!("sha256:{hex}")),
+            Some(hex.clone())
+        );
+        let upper = "ABCDEF0123456789".repeat(4);
+        assert_eq!(
+            parse_sha256_digest(&format!("SHA256:{upper}")),
+            Some(upper.to_ascii_lowercase())
+        );
+        assert_eq!(parse_sha256_digest("sha512:deadbeef"), None);
+        assert_eq!(parse_sha256_digest("sha256:not-hex"), None);
+        assert_eq!(parse_sha256_digest(&format!("sha256:{}", "a".repeat(63))), None);
+        assert_eq!(parse_sha256_digest(""), None);
+    }
+
+    #[test]
+    fn release_asset_exposes_digest_only_when_valid() {
+        let release = parse_release(
+            r#"{
+                "tag_name": "v0.2.0",
+                "assets": [
+                    {"name": "Liora-Setup-0.2.0-x64.exe", "browser_download_url": "https://github.com/x/y/releases/download/v0.2.0/Liora-Setup-0.2.0-x64.exe", "size": 10, "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+                    {"name": "Liora-0.2.0-universal.apk", "browser_download_url": "https://github.com/x/y/releases/download/v0.2.0/Liora-0.2.0-universal.apk", "size": 10}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            release.assets[0].digest_hex().as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(release.assets[1].digest_hex(), None);
+    }
+
+    #[test]
+    fn computes_sha256_of_known_vector() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn refuses_to_download_without_a_digest() {
+        let asset = ReleaseAsset {
+            name: "Liora-Setup-0.2.0-x64.exe".into(),
+            url: "https://example.invalid/Liora-Setup.exe".into(),
+            size: 0,
+            digest: None,
+        };
+        let err = download_installer(&asset, "0.1.0", |_, _| {}).unwrap_err();
+        assert!(err.contains("SHA-256"));
     }
 }
