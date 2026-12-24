@@ -85,6 +85,23 @@ pub struct ReleaseInfo {
 }
 
 impl ReleaseInfo {
+    /// Pick the installer asset for the platform this binary runs on.
+    ///
+    /// Windows selects the `.exe` installer (see [`ReleaseInfo::windows_asset`]).
+    /// Other platforms currently have no in-app installer flow (Linux packages
+    /// are published for manual download), so this returns `None` and the UI
+    /// falls back to the release page.
+    pub fn platform_asset(&self) -> Option<&ReleaseAsset> {
+        #[cfg(target_os = "windows")]
+        {
+            self.windows_asset()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
     /// Pick the Windows installer asset attached to the release. Prefers a file
     /// named like `Liora-Setup-<version>[-x64].exe`; falls back to any `.exe`.
     pub fn windows_asset(&self) -> Option<&ReleaseAsset> {
@@ -259,7 +276,7 @@ impl UpdateController {
                 Ok(UpdateOutcome::NoReleases) => UpdateStatus::NoReleases,
                 Ok(UpdateOutcome::UpToDate { latest }) => UpdateStatus::UpToDate { latest },
                 Ok(UpdateOutcome::Available(release)) => {
-                    let asset = release.windows_asset().cloned();
+                    let asset = release.platform_asset().cloned();
                     UpdateStatus::Available { release, asset }
                 }
                 Err(message) => UpdateStatus::Failed { message },
@@ -997,6 +1014,22 @@ mod tests {
         let asset = release.windows_asset().unwrap();
         assert_eq!(asset.name, "Liora-Setup-0.2.0-x64.exe");
         assert_eq!(asset.size, 8_000_000);
+    }
+
+    #[test]
+    fn platform_asset_only_offers_installer_on_windows() {
+        let release = parse_release(sample_release_json()).unwrap();
+        #[cfg(target_os = "windows")]
+        {
+            let asset = release.platform_asset().unwrap();
+            assert_eq!(asset.name, "Liora-Setup-0.2.0-x64.exe");
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            // Linux/macOS builds have no in-app installer flow yet; the UI must
+            // fall back to the release page instead of offering the .exe.
+            assert!(release.platform_asset().is_none());
+        }
     }
 
     #[test]

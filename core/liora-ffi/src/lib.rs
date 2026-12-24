@@ -19,6 +19,11 @@
 //!   body in `catch_unwind` and returns a null pointer / empty response on an
 //!   internal error, so a Rust panic can never crash the Dart isolate.
 //! * `LioraEngine` is an opaque handle; Dart treats it as `Opaque`.
+//! * The symbols are declared `unsafe extern "C"` (they dereference raw
+//!   pointer arguments, per the `# Safety` notes on each function). This is a
+//!   Rust-only contract: the emitted C ABI and Dart FFI `lookupFunction` calls
+//!   are unchanged, and Dart callers remain responsible for upholding the
+//!   documented invariants.
 
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -35,7 +40,7 @@ pub struct LioraEngine(Engine);
 /// # Safety
 /// `config_json` must be null or a valid NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
-pub extern "C" fn liora_engine_new(config_json: *const c_char) -> *mut LioraEngine {
+pub unsafe extern "C" fn liora_engine_new(config_json: *const c_char) -> *mut LioraEngine {
     let engine = catch_unwind(AssertUnwindSafe(|| {
         if config_json.is_null() {
             return None;
@@ -57,7 +62,7 @@ pub extern "C" fn liora_engine_new(config_json: *const c_char) -> *mut LioraEngi
 /// `handle` must be null or a pointer returned by [`liora_engine_new`] that has
 /// not been freed yet.
 #[unsafe(no_mangle)]
-pub extern "C" fn liora_engine_free(handle: *mut LioraEngine) {
+pub unsafe extern "C" fn liora_engine_free(handle: *mut LioraEngine) {
     if handle.is_null() {
         return;
     }
@@ -73,7 +78,7 @@ pub extern "C" fn liora_engine_free(handle: *mut LioraEngine) {
 /// # Safety
 /// `handle` must be null or a live engine handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn liora_engine_snapshot_json(handle: *mut LioraEngine) -> *mut c_char {
+pub unsafe extern "C" fn liora_engine_snapshot_json(handle: *mut LioraEngine) -> *mut c_char {
     if handle.is_null() {
         return std::ptr::null_mut();
     }
@@ -91,7 +96,7 @@ pub extern "C" fn liora_engine_snapshot_json(handle: *mut LioraEngine) -> *mut c
 /// `handle` and `command_json` must be null-or-valid; `command_json` must be
 /// NUL-terminated UTF-8.
 #[unsafe(no_mangle)]
-pub extern "C" fn liora_engine_command_json(
+pub unsafe extern "C" fn liora_engine_command_json(
     handle: *mut LioraEngine,
     command_json: *const c_char,
 ) -> *mut c_char {
@@ -114,7 +119,7 @@ pub extern "C" fn liora_engine_command_json(
 /// `s` must be null or a pointer returned by [`liora_engine_snapshot_json`] /
 /// [`liora_engine_command_json`] that has not been freed yet.
 #[unsafe(no_mangle)]
-pub extern "C" fn liora_string_free(s: *mut c_char) {
+pub unsafe extern "C" fn liora_string_free(s: *mut c_char) {
     if !s.is_null() {
         unsafe {
             drop(CString::from_raw(s));

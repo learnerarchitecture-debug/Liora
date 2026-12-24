@@ -5,8 +5,20 @@ Summary: Private, direct, encrypted LAN file transfer
 License: Proprietary
 URL: https://github.com/learnerarchitecture-debug/Liora
 BuildArch: @RPM_ARCH@
-Requires: glibc, fontconfig, freetype, libX11, libXcursor, libXrandr, libXi, libxkbcommon, libwayland-client, libwayland-cursor, libwayland-egl, libEGL, libGL
-Recommends: mesa-libVulkan
+Requires: glibc
+Requires: fontconfig
+Requires: freetype
+Requires: libX11
+Requires: libXcursor
+Requires: libXrandr
+Requires: libXi
+Requires: libxkbcommon
+Requires: libwayland-client
+Requires: libwayland-cursor
+Requires: libwayland-egl
+Requires: mesa-libEGL
+Requires: mesa-libGL
+Recommends: mesa-libGLU
 
 %description
 Liora transfers files and folders directly between nearby devices on the same

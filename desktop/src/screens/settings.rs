@@ -546,13 +546,12 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
             });
             if asset.is_none() {
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "This release has no Windows installer attached — use the release page instead.",
-                    )
-                    .font(body(12.0))
-                    .color(TEXT_DIM),
-                );
+                let note = if cfg!(target_os = "windows") {
+                    "This release has no Windows installer attached — use the release page instead."
+                } else {
+                    "In-app updates aren't available for this platform yet — download the package from the release page instead."
+                };
+                ui.label(RichText::new(note).font(body(12.0)).color(TEXT_DIM));
             } else if !digest_ok {
                 ui.add_space(4.0);
                 ui.label(
