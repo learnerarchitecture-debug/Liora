@@ -2,6 +2,27 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [0.1.1] - 2026-12-24
+
+Signed release build — the first published with the project's own signing keys,
+and the version bump that lets the in-app GitHub updater deliver 0.1.0 → 0.1.1.
+
+### Added
+
+- **Release signing**: the Android APK is signed with the `liora-release`
+  keystore (replacing the debug-key fallback); the Windows exe/installer are
+  Authenticode-signed with the project code-signing certificate.
+- Version bump to 0.1.1 to exercise the end-to-end update flow.
+
+### Notes
+
+- Android devices running the earlier **debug-signed** 0.1.0 must uninstall it
+  before installing this release-key build (Android blocks signature-mismatch
+  upgrades). After that one time, in-place updates work normally.
+- The Windows certificate is self-signed for now, so other PCs show it as
+  untrusted (a one-time SmartScreen prompt). Public trust requires a CA
+  code-signing certificate.
+
 ## [0.1.0] - 2026-12-24
 
 Release-readiness pass (Tier 1 integrity/security + Tier 2 features + icon fixes).
