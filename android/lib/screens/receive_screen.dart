@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
 import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
@@ -10,6 +9,7 @@ import '../widgets/cards.dart';
 import '../widgets/feedback.dart';
 import 'pairing_actions.dart';
 import 'session_screen.dart';
+import 'trusted_screen.dart';
 import 'widgets/code_entry_sheet.dart';
 
 /// Receiver entry point: show your code/QR, or join the sender's offer.
@@ -22,6 +22,21 @@ class ReceiveScreen extends StatefulWidget {
 
 class _ReceiveScreenState extends State<ReceiveScreen> {
   bool _working = false;
+  bool _trustedWorking = false;
+
+  Future<void> _toggleTrusted(bool arm) async {
+    if (_trustedWorking) return;
+    setState(() => _trustedWorking = true);
+    final engine = EngineScope.of(context);
+    final error = arm ? await engine.armTrustedReceive() : await engine.stopTrustedReceive();
+    if (!mounted) return;
+    setState(() => _trustedWorking = false);
+    if (error != null) {
+      showLioraSnack(context, error, error: true);
+    } else {
+      showLioraSnack(context, arm ? 'Trusted receive is armed for 5 minutes.' : 'Trusted receive stopped.');
+    }
+  }
 
   Future<void> _showOffer() async {
     if (_working) return;
@@ -56,6 +71,9 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final engine = EngineScope.of(context);
+    final snap = engine.snapshot;
+    final armed = snap.trustedReceive.armed;
     return Scaffold(
       body: AmbientBackground(
         child: SafeArea(
@@ -94,11 +112,84 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                         ),
                       ),
                       const SizedBox(height: 24),
-                      const InfoCard(
+                      LioraCard(
+                        padding: const EdgeInsets.all(16),
+                        borderColor: armed ? LioraColors.ion400.withValues(alpha: 0.4) : null,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                FileGlyph(
+                                  icon: Icons.sensors_rounded,
+                                  color: armed ? LioraColors.ion400 : LioraColors.textSecondary,
+                                  size: 40,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text('Ready for trusted senders',
+                                          style: LioraText.label.copyWith(fontSize: 15)),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        armed
+                                            ? 'Armed for ${(snap.trustedReceive.expiresInMs / 1000).ceil()}s on port '
+                                                '${snap.trustedReceive.port}. Turns off if Liora leaves the foreground.'
+                                            : 'Open a 5-minute window for devices you already trust — no code needed.',
+                                        style: LioraText.caption.copyWith(
+                                          height: 1.4,
+                                          color: armed ? LioraColors.ion400 : LioraColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (armed)
+                              SurfaceButton(
+                                label: 'Stop trusted receive',
+                                icon: Icons.stop_circle_outlined,
+                                height: 48,
+                                busy: _trustedWorking,
+                                onPressed: () => _toggleTrusted(false),
+                              )
+                            else
+                              SurfaceButton(
+                                label: 'Arm trusted receive',
+                                icon: Icons.sensors_rounded,
+                                height: 48,
+                                busy: _trustedWorking,
+                                onPressed: snap.hasTrustedDevices && snap.trustWarning == null
+                                    ? () => _toggleTrusted(true)
+                                    : null,
+                              ),
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute<void>(builder: (_) => const TrustedScreen()),
+                                ),
+                                child: const Text('Manage trusted'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      InfoCard(
                         icon: Icons.lock_outline_rounded,
                         title: 'You are the consent gate',
-                        message: 'Nothing is written until you review the file list and tap Accept. '
-                            'Received files are sorted into category folders and never opened automatically.',
+                        message: snap.isSingleFolder
+                            ? 'Nothing is written until you review the file list and tap Accept. '
+                                'Single-folder layout is on; files are never opened automatically.'
+                            : 'Nothing is written until you review the file list and tap Accept. '
+                                'Received files are sorted into category folders and never opened automatically.',
                         color: LioraColors.ion400,
                       ),
                       const SizedBox(height: 16),

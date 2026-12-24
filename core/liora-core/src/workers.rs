@@ -1,6 +1,6 @@
 //! Data-channel engines: sender stream workers and receiver listeners.
 //!
-//! Wire rules: doc 06 §4.2 (frames), §7.4 (DataAuth), §8 (parts, PartAck,
+//! Wire rules: doc 06 Â§4.2 (frames), Â§7.4 (DataAuth), Â§8 (parts, PartAck,
 //! FileComplete, FileVerified, danger gate).
 
 use std::collections::{HashMap, HashSet};
@@ -8,16 +8,16 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use liora_crypto::tls;
-use liora_crypto::ALPN_DATA;
+use liora_crypto::{ALPN_CTRL, ALPN_DATA, EXPORTER_CONTEXT_RESUME_PREFIX, EXPORTER_LABEL_BIND};
 use liora_proto::framing::{
-    self, DataFrame, DataHeader, DATA_AUTH_FRAME_TYPE, DATA_AUTH_OK_FRAME_TYPE,
-    DATA_ERROR_FRAME_TYPE, PART_SIZE,
+    self, DATA_AUTH_FRAME_TYPE, DATA_AUTH_OK_FRAME_TYPE, DATA_ERROR_FRAME_TYPE, DataFrame,
+    DataHeader, PART_SIZE,
 };
 use liora_proto::msg;
 use liora_storage::Classification;
@@ -25,7 +25,7 @@ use liora_transfer::SourceManifest;
 use prost::Message as ProstMessage;
 use zeroize::Zeroize;
 
-use crate::tlsconn::{ct_eq, hmac_sha256, TlsConn};
+use crate::tlsconn::{TlsConn, ct_eq, hmac_sha256};
 
 /// Debug trace, enabled with the `LIORA_DEBUG` environment variable.
 macro_rules! wdbg {
@@ -145,6 +145,9 @@ pub(crate) struct SenderShared {
     pub paused: bool,
     pub cancelled: bool,
     pub fail_reason: Option<u32>,
+    /// Bumped on every reconnect so workers from the old epoch/control
+    /// connection exit quietly without flagging a session failure.
+    pub generation: u64,
 }
 
 /// Sender transfer context shared by the session thread and data workers.
@@ -154,6 +157,8 @@ pub(crate) struct SenderCtx {
     pub job_index: HashMap<(u32, u64), usize>,
     pub shared: Mutex<SenderShared>,
     pub cond: Condvar,
+    /// Live data sockets of the current generation (shut down on reconnect).
+    pub connections: Mutex<Vec<TcpStream>>,
 }
 
 impl SenderCtx {
@@ -207,12 +212,14 @@ impl SenderCtx {
                 paused: false,
                 cancelled: false,
                 fail_reason: None,
+                generation: 0,
             }),
             cond: Condvar::new(),
+            connections: Mutex::new(Vec::new()),
         })
     }
 
-    /// Mark the transfer failed locally and wake all workers.
+    /// Permanently mark the transfer failed (control loop).
     pub fn fail(&self, reason: u32) {
         let mut st = self.shared.lock().unwrap();
         if st.fail_reason.is_none() {
@@ -220,6 +227,110 @@ impl SenderCtx {
         }
         st.cancelled = true;
         self.cond.notify_all();
+    }
+
+    /// Report a worker failure only if `generation` is still current.
+    pub fn fail_gen(&self, generation: u64, reason: u32) {
+        let mut st = self.shared.lock().unwrap();
+        if st.generation != generation {
+            return;
+        }
+        if st.fail_reason.is_none() {
+            st.fail_reason = Some(reason);
+        }
+        st.cancelled = true;
+        self.cond.notify_all();
+    }
+
+    pub fn current_generation(&self) -> u64 {
+        self.shared.lock().unwrap().generation
+    }
+
+    /// Transition into reconnect: retire all current workers/data sockets and
+    /// return the new generation.
+    pub fn begin_reconnect(&self) -> u64 {
+        let generation = {
+            let mut st = self.shared.lock().unwrap();
+            st.generation = st.generation.wrapping_add(1);
+            st.unacked = 0;
+            for a in st.ack_status.iter_mut() {
+                *a = None;
+            }
+            self.cond.notify_all();
+            st.generation
+        };
+        let list = {
+            let mut g = self.connections.lock().unwrap();
+            std::mem::take(&mut *g)
+        };
+        for s in list {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+        generation
+    }
+
+    /// Rebuild sender job state from the receiver's authoritative
+    /// `TransferState` after a successful resume. Returns the number of files
+    /// already fully published (`entry_index < first_incomplete_file`).
+    pub fn apply_transfer_state(&self, state: &msg::TransferState) -> u32 {
+        let mut st = self.shared.lock().unwrap();
+        let n = st.jobs.len();
+        for a in st.acked.iter_mut() {
+            *a = false;
+        }
+        for s in st.ack_status.iter_mut() {
+            *s = None;
+        }
+        st.next_job = 0;
+        st.unacked = 0;
+        st.done_bytes = 0;
+        st.fail_reason = None;
+        for f in st.files.iter_mut() {
+            f.parts_acked = 0;
+            f.complete_sent = false;
+            f.verified = false;
+        }
+        let mut published = 0u32;
+        for ord in 0..st.files.len() {
+            let entry_index = self.file_entry[ord];
+            let pc = st.file_part_counts[ord];
+            let size = self.manifest.files[ord].size;
+            let mut mark_part = |st: &mut SenderShared, p: u64| {
+                if let Some(&idx) = self.job_index.get(&(entry_index, p)) {
+                    if idx < n && !st.acked[idx] {
+                        st.acked[idx] = true;
+                        st.files[ord].parts_acked += 1;
+                        st.done_bytes += expected_part_len(size, pc, p);
+                    }
+                }
+            };
+            if entry_index < state.first_incomplete_file {
+                for p in 0..pc {
+                    mark_part(&mut st, p);
+                }
+                st.files[ord].parts_acked = pc;
+                st.files[ord].complete_sent = true;
+                st.files[ord].verified = true;
+                published += 1;
+                continue;
+            }
+            if let Some(fp) = state.files.iter().find(|f| f.file_index == entry_index) {
+                for r in &fp.verified_parts {
+                    let start = r.start.min(pc);
+                    let end = r.start.saturating_add(r.count).min(pc);
+                    for p in start..end {
+                        mark_part(&mut st, p);
+                    }
+                }
+                if st.files[ord].parts_acked >= pc {
+                    // Root-verified / all parts present: let the main loop
+                    // re-send FileComplete so publish completes idempotently.
+                    st.files[ord].complete_sent = false;
+                }
+            }
+        }
+        self.cond.notify_all();
+        published
     }
 
     /// Stop all workers (cancel/cleanup).
@@ -289,31 +400,32 @@ fn connect_one(
     port: u16,
     pin: &[u8; 32],
     allow_loopback: bool,
+    alpn: &[u8],
 ) -> Result<TlsConn, String> {
     let allowed = (allow_loopback && ip.is_loopback()) || liora_discovery::is_local_lan_target(ip);
     if !allowed {
         return Err("endpoint outside local LAN scope".into());
     }
-    let sock = TcpStream::connect_timeout(
-        &SocketAddr::from((ip, port)),
-        Duration::from_millis(1500),
-    )
-    .map_err(|e| format!("connect: {e}"))?;
+    let sock =
+        TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_millis(1500))
+            .map_err(|e| format!("connect: {e}"))?;
     let _ = sock.set_nodelay(true);
     let _ = sock.set_read_timeout(Some(Duration::from_millis(4000)));
     let _ = sock.set_write_timeout(Some(Duration::from_millis(4000)));
-    let (cfg, obs) = tls::client_config(Some(*pin), ALPN_DATA).map_err(|e| e.to_string())?;
+    let (cfg, obs) = tls::client_config(Some(*pin), alpn).map_err(|e| e.to_string())?;
     let conn = tls::client_connection(cfg).map_err(|e| e.to_string())?;
     let mut tls_conn = TlsConn::client(conn, sock);
     tls_conn.finish_handshake(Duration::from_millis(4500))?;
-    if tls_conn.alpn() != Some(ALPN_DATA) {
+    if tls_conn.alpn() != Some(alpn) {
         return Err("ALPN mismatch".into());
     }
     let observed = tls::observed_spki(&obs).ok_or_else(|| "no observed SPKI".to_string())?;
     if !ct_eq(&observed, pin) {
         return Err("SPKI pin mismatch".into());
     }
-    let _ = tls_conn.socket().set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = tls_conn
+        .socket()
+        .set_read_timeout(Some(Duration::from_secs(15)));
     let _ = tls_conn
         .socket()
         .set_write_timeout(Some(Duration::from_secs(30)));
@@ -328,7 +440,25 @@ fn connect_data_channel(
 ) -> Result<TlsConn, String> {
     let mut last = String::from("no reachable data address");
     for ip in addresses {
-        match connect_one(*ip, port, pin, allow_loopback) {
+        match connect_one(*ip, port, pin, allow_loopback, ALPN_DATA) {
+            Ok(c) => return Ok(c),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Connect to the receiver's data listener using the resume control ALPN,
+/// pinned to the data certificate SPKI (doc 06 §10.3).
+pub(crate) fn connect_control_resume(
+    addresses: &[Ipv4Addr],
+    port: u16,
+    pin: &[u8; 32],
+    allow_loopback: bool,
+) -> Result<TlsConn, String> {
+    let mut last = String::from("no reachable data address");
+    for ip in addresses {
+        match connect_one(*ip, port, pin, allow_loopback, ALPN_CTRL) {
             Ok(c) => return Ok(c),
             Err(e) => last = e,
         }
@@ -368,10 +498,11 @@ pub(crate) fn sender_worker(
     mut ticket_secret: Vec<u8>,
     stream_id: u32,
     allow_loopback: bool,
+    generation: u64,
 ) {
     let mut tid = [0u8; 16];
     if ticket_id.len() != 16 || ticket_secret.len() != 32 {
-        ctx.fail(2004);
+        ctx.fail_gen(generation, 2004);
         return;
     }
     tid.copy_from_slice(&ticket_id);
@@ -384,10 +515,16 @@ pub(crate) fn sender_worker(
         Ok(c) => c,
         Err(e) => {
             wdbg!("sender worker stream={stream_id} CONNECT FAILED: {e}");
-            ctx.fail(2004);
+            ctx.fail_gen(generation, 2004);
             return;
         }
     };
+    if ctx.current_generation() != generation {
+        return;
+    }
+    if let Ok(clone) = conn.socket().try_clone() {
+        ctx.connections.lock().unwrap().push(clone);
+    }
     wdbg!("sender worker stream={stream_id} TLS connected");
 
     // DataAuth (c2s).
@@ -406,23 +543,21 @@ pub(crate) fn sender_worker(
         mac: mac.to_vec(),
     };
     if write_auth_frame(&mut conn, DATA_AUTH_FRAME_TYPE, &auth.encode_to_vec()).is_err() {
-        ctx.fail(2004);
+        ctx.fail_gen(generation, 2004);
         return;
     }
     let ok = match frame_read(&mut conn) {
-        Some(DataFrame::Auth {
-            frame_type,
-            body,
-        }) if frame_type == DATA_AUTH_OK_FRAME_TYPE => match msg::DataAuthOk::decode(body.as_slice())
-        {
-            Ok(ok) => ok,
-            Err(_) => {
-                ctx.fail(2004);
-                return;
+        Some(DataFrame::Auth { frame_type, body }) if frame_type == DATA_AUTH_OK_FRAME_TYPE => {
+            match msg::DataAuthOk::decode(body.as_slice()) {
+                Ok(ok) => ok,
+                Err(_) => {
+                    ctx.fail_gen(generation, 2004);
+                    return;
+                }
             }
-        },
+        }
         _ => {
-            ctx.fail(2004);
+            ctx.fail_gen(generation, 2004);
             return;
         }
     };
@@ -436,7 +571,7 @@ pub(crate) fn sender_worker(
     );
     if ok.initial_credits < 1 || ok.mac.len() != 32 || !ct_eq(&ok.mac, &expected_s2c) {
         wdbg!("sender worker stream={stream_id} DataAuthOk verification FAILED");
-        ctx.fail(2004);
+        ctx.fail_gen(generation, 2004);
         return;
     }
     secret.zeroize();
@@ -448,7 +583,7 @@ pub(crate) fn sender_worker(
         let job_idx = {
             let mut st = ctx.shared.lock().unwrap();
             loop {
-                if st.cancelled || st.fail_reason.is_some() {
+                if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
                     return;
                 }
                 if st.paused || st.pause_requested {
@@ -456,8 +591,14 @@ pub(crate) fn sender_worker(
                     continue;
                 }
                 if let Some(j) = retry_job.take() {
-                    st.unacked += 1;
-                    break j;
+                    if !st.acked[j] {
+                        st.unacked += 1;
+                        break j;
+                    }
+                    continue;
+                }
+                while st.next_job < st.jobs.len() && st.acked[st.next_job] {
+                    st.next_job += 1;
                 }
                 if st.next_job >= st.jobs.len() {
                     return;
@@ -486,7 +627,7 @@ pub(crate) fn sender_worker(
                     let mut st = ctx.shared.lock().unwrap();
                     st.unacked = st.unacked.saturating_sub(1);
                 }
-                ctx.fail(2007);
+                ctx.fail_gen(generation, 2007);
                 return;
             }
         };
@@ -494,13 +635,13 @@ pub(crate) fn sender_worker(
             let mut st = ctx.shared.lock().unwrap();
             st.unacked = st.unacked.saturating_sub(1);
             drop(st);
-            ctx.fail(2007);
+            ctx.fail_gen(generation, 2007);
             return;
         }
         let hash = liora_transfer::hash_part(&payload);
         {
             let mut st = ctx.shared.lock().unwrap();
-            if st.cancelled {
+            if st.cancelled || st.generation != generation {
                 return;
             }
             st.files[file_ord].part_hashes[part_index as usize] = Some(hash);
@@ -517,24 +658,29 @@ pub(crate) fn sender_worker(
                 let mut st = ctx.shared.lock().unwrap();
                 st.unacked = st.unacked.saturating_sub(1);
                 drop(st);
-                ctx.fail(2014);
+                ctx.fail_gen(generation, 2014);
                 return;
             }
         };
         if conn.write_all(&frame).and_then(|_| conn.flush()).is_err() {
-            wdbg!("sender worker stream={stream_id} DATA write failed file={entry_index} part={part_index}");
+            wdbg!(
+                "sender worker stream={stream_id} DATA write failed file={entry_index} part={part_index}"
+            );
             let mut st = ctx.shared.lock().unwrap();
             st.unacked = st.unacked.saturating_sub(1);
             drop(st);
-            ctx.fail(2014);
+            ctx.fail_gen(generation, 2014);
             return;
         }
-        wdbg!("sender worker stream={stream_id} DATA sent file={entry_index} part={part_index} len={}", payload.len());
+        wdbg!(
+            "sender worker stream={stream_id} DATA sent file={entry_index} part={part_index} len={}",
+            payload.len()
+        );
         // Wait for the PartAck routed through the control session thread.
         let status = {
             let mut st = ctx.shared.lock().unwrap();
             loop {
-                if st.cancelled || st.fail_reason.is_some() {
+                if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
                     return;
                 }
                 if let Some(s) = st.ack_status[job_idx].take() {
@@ -549,6 +695,9 @@ pub(crate) fn sender_worker(
         };
         if status == 2 {
             let mut st = ctx.shared.lock().unwrap();
+            if st.generation != generation {
+                return;
+            }
             st.attempts[job_idx] = st.attempts[job_idx].saturating_add(1);
             if st.attempts[job_idx] >= 3 {
                 if st.fail_reason.is_none() {
@@ -590,7 +739,7 @@ impl Drop for TicketState {
 /// A fatal receiver-side problem detected by a data worker.
 #[derive(Clone, Debug)]
 pub(crate) struct Fatal {
-    /// Post-auth reason code (doc 06 §11.2).
+    /// Post-auth reason code (doc 06 Â§11.2).
     pub code: u32,
     /// Send GoAway{PROTOCOL_ERROR} instead of an Error frame.
     pub goaway: bool,
@@ -617,11 +766,26 @@ pub(crate) struct RecvFile {
     pub published: AtomicBool,
 }
 
+/// A candidate control connection presented on the data listener with ALPN
+/// `liora-ctrl/1` carrying a first `ResumeAuth` envelope (doc 06 §10.3).
+pub(crate) struct ResumeCandidate {
+    pub tls: TlsConn,
+    pub exporter_r: [u8; 32],
+    pub auth: msg::ResumeAuth,
+    pub epoch: u32,
+}
+
 /// Receiver transfer state shared with data workers.
 pub(crate) struct ReceiverShared {
     pub session_id: [u8; 16],
     pub exporter_d: [u8; 32],
     pub out_tx: mpsc::Sender<msg::envelope::Body>,
+    /// Current transfer epoch (bumped on every successful resume).
+    pub epoch: AtomicU32,
+    /// True while the session is inside a reconnect/grace window.
+    pub reconnecting: AtomicBool,
+    /// Delivers resume candidates from the data listener to the session loop.
+    pub resume_tx: mpsc::Sender<ResumeCandidate>,
     pub files: HashMap<u32, Arc<RecvFile>>,
     pub file_order: Vec<u32>,
     pub tickets: Mutex<HashMap<[u8; 16], TicketState>>,
@@ -639,6 +803,43 @@ pub(crate) struct ReceiverShared {
 }
 
 impl ReceiverShared {
+    /// Replace all data tickets with 8 fresh ones (old-epoch tickets are
+    /// revoked by clearing the map first).
+    pub fn rotate_tickets(&self) -> Result<(), String> {
+        let mut map = self.tickets.lock().unwrap();
+        map.clear();
+        let mut seen: HashSet<[u8; 16]> = HashSet::new();
+        for _ in 0..8 {
+            let mut tid = [0u8; 16];
+            loop {
+                tid = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
+                if seen.insert(tid) {
+                    break;
+                }
+            }
+            let secret = liora_crypto::rng::bytes::<32>().map_err(|e| e.to_string())?;
+            map.insert(
+                tid,
+                TicketState {
+                    secret,
+                    used: false,
+                    created: Instant::now(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Retire the old epoch: revoke tickets, abort old data sockets and
+    /// clear stream slots. Pending files and verified part state are kept.
+    pub fn retire_old_epoch(&self, new_epoch: u32) {
+        self.epoch.store(new_epoch, Ordering::SeqCst);
+        self.reconnecting.store(false, Ordering::SeqCst);
+        self.tickets.lock().unwrap().clear();
+        self.shutdown_connections();
+        self.active_streams.lock().unwrap().clear();
+    }
+
     /// Record a fatal condition (first one wins).
     pub fn report_fatal(&self, fatal: Fatal) {
         let mut g = self.fatal.lock().unwrap();
@@ -673,9 +874,6 @@ pub(crate) fn spawn_data_listener(
                         if ctx.cancelled.load(Ordering::SeqCst) {
                             break;
                         }
-                        if let Ok(clone) = stream.try_clone() {
-                            ctx.connections.lock().unwrap().push(clone);
-                        }
                         let ctx = ctx.clone();
                         let cfg = server_cfg.clone();
                         wdbg!("receiver data listener: accepted connection");
@@ -696,9 +894,50 @@ pub(crate) fn spawn_data_listener(
                                     wdbg!("receiver data conn: TLS handshake failed");
                                     return;
                                 }
-                                if tls_conn.alpn() != Some(ALPN_DATA) {
+                                let alpn = tls_conn.alpn().map(|a| a.to_vec());
+                                if alpn.as_deref() == Some(ALPN_CTRL) {
+                                    // Resume control connection (doc 06 §10.3).
+                                    let _ = tls_conn.socket().set_read_timeout(Some(Duration::from_millis(3000)));
+                                    let _ = tls_conn.socket().set_write_timeout(Some(Duration::from_secs(3)));
+                                    let Ok(raw) = liora_proto::framing::read_control_envelope(&mut tls_conn) else {
+                                        return;
+                                    };
+                                    let Ok(env) = liora_proto::framing::parse_envelope(&raw) else {
+                                        return;
+                                    };
+                                    if env.seq != 0 {
+                                        let _ = crate::tlsconn::write_raw_goaway(&mut tls_conn, env.epoch, 1004);
+                                        return;
+                                    }
+                                    let Some(msg::envelope::Body::ResumeAuth(auth)) = env.body else {
+                                        let _ = crate::tlsconn::write_raw_goaway(&mut tls_conn, env.epoch, 1004);
+                                        return;
+                                    };
+                                    let mut ctx_ctx = Vec::with_capacity(EXPORTER_CONTEXT_RESUME_PREFIX.len() + 16);
+                                    ctx_ctx.extend_from_slice(EXPORTER_CONTEXT_RESUME_PREFIX);
+                                    ctx_ctx.extend_from_slice(&ctx.session_id);
+                                    let Ok(exporter_r) = tls_conn.export(EXPORTER_LABEL_BIND, &ctx_ctx) else {
+                                        return;
+                                    };
+                                    let cand = ResumeCandidate {
+                                        tls: tls_conn,
+                                        exporter_r,
+                                        auth,
+                                        epoch: env.epoch,
+                                    };
+                                    let _ = ctx.resume_tx.send(cand);
+                                    return;
+                                }
+                                if alpn.as_deref() != Some(ALPN_DATA) {
                                     wdbg!("receiver data conn: ALPN mismatch");
                                     return;
+                                }
+                                let worker_epoch = ctx.epoch.load(Ordering::SeqCst);
+                                if ctx.reconnecting.load(Ordering::SeqCst) {
+                                    return;
+                                }
+                                if let Ok(clone) = tls_conn.socket().try_clone() {
+                                    ctx.connections.lock().unwrap().push(clone);
                                 }
                                 let _ = tls_conn.socket().set_write_timeout(Some(Duration::from_secs(20)));
                                 // `finish_handshake` left a 15 ms read timeout for
@@ -711,8 +950,8 @@ pub(crate) fn spawn_data_listener(
                                 if ctx.cancelled.load(Ordering::SeqCst) {
                                     return;
                                 }
-                                wdbg!("receiver data conn: TLS ready, entering worker");
-                                receiver_data_worker(tls_conn, ctx);
+                                wdbg!("receiver data conn: TLS ready, entering worker epoch={worker_epoch}");
+                                receiver_data_worker(tls_conn, ctx, worker_epoch);
                             });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -734,13 +973,7 @@ fn recv_frame(conn: &mut TlsConn) -> Option<DataFrame> {
     }
 }
 
-fn send_part_ack(
-    ctx: &ReceiverShared,
-    stream_id: u32,
-    file_index: u32,
-    part_index: u64,
-    ok: bool,
-) {
+fn send_part_ack(ctx: &ReceiverShared, stream_id: u32, file_index: u32, part_index: u64, ok: bool) {
     let body = msg::envelope::Body::PartAck(msg::PartAck {
         stream_id,
         file_index,
@@ -751,13 +984,12 @@ fn send_part_ack(
     let _ = ctx.out_tx.send(body);
 }
 
-fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>) {
+fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>, worker_epoch: u32) {
+    if ctx.reconnecting.load(Ordering::SeqCst) || ctx.epoch.load(Ordering::SeqCst) != worker_epoch {
+        return;
+    }
     let first = recv_frame(&mut conn);
-    let Some(DataFrame::Auth {
-        frame_type,
-        body,
-    }) = first
-    else {
+    let Some(DataFrame::Auth { frame_type, body }) = first else {
         wdbg!("receiver worker: expected DATA_AUTH, got {first:?}");
         return;
     };
@@ -778,6 +1010,8 @@ fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>) {
         || auth.ticket_id.len() != 16
         || auth.mac.len() != 32
         || auth.stream_id > 7
+        || ctx.epoch.load(Ordering::SeqCst) != worker_epoch
+        || ctx.reconnecting.load(Ordering::SeqCst)
     {
         wdbg!("receiver worker: DataAuth malformed");
         send_data_error(&mut conn, 2004);
@@ -853,11 +1087,17 @@ fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>) {
         ctx.active_streams.lock().unwrap().remove(&auth.stream_id);
         return;
     }
-    wdbg!("receiver worker: stream={} authenticated, DataAuthOk sent", auth.stream_id);
+    wdbg!(
+        "receiver worker: stream={} authenticated, DataAuthOk sent",
+        auth.stream_id
+    );
 
     let stream_id = auth.stream_id;
     loop {
-        if ctx.cancelled.load(Ordering::SeqCst) {
+        if ctx.cancelled.load(Ordering::SeqCst)
+            || ctx.reconnecting.load(Ordering::SeqCst)
+            || ctx.epoch.load(Ordering::SeqCst) != worker_epoch
+        {
             break;
         }
         let Some(frame) = recv_frame(&mut conn) else {
@@ -883,7 +1123,7 @@ fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>) {
                     });
                     break;
                 }
-                if !process_data_frame(&ctx, stream_id, header, payload) {
+                if !process_data_frame(&ctx, stream_id, header, payload, worker_epoch) {
                     break;
                 }
             }
@@ -928,7 +1168,11 @@ fn process_data_frame(
     stream_id: u32,
     header: DataHeader,
     payload: Vec<u8>,
+    worker_epoch: u32,
 ) -> bool {
+    if ctx.epoch.load(Ordering::SeqCst) != worker_epoch || ctx.reconnecting.load(Ordering::SeqCst) {
+        return false;
+    }
     let Some(file) = ctx.files.get(&header.file_index).cloned() else {
         ctx.report_fatal(Fatal {
             code: 2009,
@@ -1053,13 +1297,17 @@ fn process_data_frame(
             parts.verified_count += 1;
             wdbg!(
                 "receiver: wrote part file={} part={} verified_count={}/{}",
-                header.file_index, header.part_index, parts.verified_count, parts.count
+                header.file_index,
+                header.part_index,
+                parts.verified_count,
+                parts.count
             );
             true
         }
     };
     if first_verify {
-        ctx.verified_bytes.fetch_add(payload.len() as u64, Ordering::SeqCst);
+        ctx.verified_bytes
+            .fetch_add(payload.len() as u64, Ordering::SeqCst);
     }
     send_part_ack(ctx, stream_id, header.file_index, header.part_index, true);
     true
@@ -1093,7 +1341,11 @@ mod tests {
     #[test]
     fn danger_gate_blocks_undisclosed_danger() {
         // Undisclosed executable content must block.
-        assert!(must_block_undisclosed(0, 0, liora_storage::FLAG_DANGEROUS_EXECUTABLE));
+        assert!(must_block_undisclosed(
+            0,
+            0,
+            liora_storage::FLAG_DANGEROUS_EXECUTABLE
+        ));
         // Disclosed via sender flags => allowed (routed to Apps, not blocked).
         assert!(!must_block_undisclosed(
             0,
@@ -1109,6 +1361,10 @@ mod tests {
         // Benign content => allowed.
         assert!(!must_block_undisclosed(0, 0, 0));
         // Unknown declared bits count as disclosed danger (conservative).
-        assert!(!must_block_undisclosed(0, 1 << 20, liora_storage::FLAG_DANGEROUS_EXECUTABLE));
+        assert!(!must_block_undisclosed(
+            0,
+            1 << 20,
+            liora_storage::FLAG_DANGEROUS_EXECUTABLE
+        ));
     }
 }

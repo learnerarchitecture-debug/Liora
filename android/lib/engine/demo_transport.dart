@@ -53,6 +53,71 @@ class DemoEngine implements EngineTransport {
   _DemoResult? _result;
   int _tick = 0;
 
+  // Trust / security preview state.
+  bool _trustedOnly = false;
+  String? _trustWarning;
+  String _storageLayout = 'categories';
+  String? _storageRoot;
+  String _demoFingerprint = '7c3a 91f0 4b28 e6d5 1a90 55ce 0b7f 2d43';
+  final List<Map<String, dynamic>> _trustedDevices = <Map<String, dynamic>>[];
+  String? _pendingTrustAlias;
+  String? _pendingTrustPhrase;
+  bool _demoSeeded = false;
+  final List<Map<String, dynamic>> _activity = <Map<String, dynamic>>[];
+  bool _trustedReceiveArmed = false;
+  int _trustedReceiveDeadlineMs = 0;
+  static const int _trustedReceivePort = 47825;
+
+  // Reconnect preview state.
+  bool _reconnecting = false;
+  int _reconnectStartMs = 0;
+  bool _reconnectRestored = false;
+  bool _demoReconnectDone = false;
+  bool _foreground = true;
+
+  void _seedDemo() {
+    if (_demoSeeded) return;
+    _demoSeeded = true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _trustedDevices.addAll(<Map<String, dynamic>>[
+      <String, dynamic>{
+        'id': 'demo-trust-1',
+        'alias': "Aarav's Pixel",
+        'phrase': 'amber-spark-42',
+        'fingerprint': 'b81e 44c2 9f07 3ad6 1028 7cc5 54ea 9f11',
+        'paired_at_ms': now - const Duration(days: 3).inMilliseconds,
+        'last_seen_ms': now - const Duration(hours: 2).inMilliseconds,
+        'protocol_version': 1,
+      },
+      <String, dynamic>{
+        'id': 'demo-trust-2',
+        'alias': 'Studio Laptop',
+        'phrase': 'cobalt-harbor-17',
+        'fingerprint': '0f6d 2be9 7a41 c853 e0b4 39a2 d5c7 1123',
+        'paired_at_ms': now - const Duration(days: 11).inMilliseconds,
+        'last_seen_ms': now - const Duration(days: 4).inMilliseconds,
+        'protocol_version': 1,
+      },
+    ]);
+    _activityPush('session', 'Preview session started.');
+  }
+
+  void _activityPush(String kind, String detail) {
+    _activity.insert(0, <String, dynamic>{
+      'at_ms': DateTime.now().millisecondsSinceEpoch,
+      'kind': kind,
+      'detail': detail,
+    });
+    if (_activity.length > 20) _activity.removeRange(20, _activity.length);
+  }
+
+  void _disarmTrustedReceive(String detail) {
+    if (!_trustedReceiveArmed) return;
+    _trustedReceiveArmed = false;
+    _trustedReceiveDeadlineMs = 0;
+    _activityPush('session', detail);
+  }
+
   int get _nowMs => _clock.elapsedMilliseconds;
 
   void _setPhase(String phase) {
@@ -75,7 +140,11 @@ class DemoEngine implements EngineTransport {
   }
 
   void _advance() {
+    _seedDemo();
     final now = _nowMs;
+    if (_trustedReceiveArmed && now >= _trustedReceiveDeadlineMs) {
+      _disarmTrustedReceive('Trusted receive window expired.');
+    }
     switch (_phase) {
       case 'offer':
         if (_offerCode == null || now >= _offerDeadlineMs) {
@@ -84,13 +153,15 @@ class DemoEngine implements EngineTransport {
         }
       case 'connecting':
         if (now - _phaseSinceMs >= 1400) {
+          final root = _effectiveRoot;
           if (_localRole == 'receiver') {
-            _manifest = _DemoManifest.incoming(downloadRoot);
+            _manifest = _DemoManifest.incoming(root, layout: _storageLayout);
             _setPhase('manifest_review');
           } else {
-            _manifest = _DemoManifest.outgoing(_outgoing);
+            _manifest = _DemoManifest.outgoing(_outgoing, layout: _storageLayout, root: root);
             _setPhase('waiting_accept');
           }
+          _activityPush('pairing', _mode == 'trusted' ? 'Trusted device reconnected.' : 'Devices paired and verified.');
         }
       case 'waiting_accept':
         if (now - _phaseSinceMs >= 2200) {
@@ -101,15 +172,36 @@ class DemoEngine implements EngineTransport {
           _transferStartMs = now;
           _transferPausedTotalMs = 0;
           _pausedAtMs = null;
+          _reconnecting = false;
+          _reconnectRestored = false;
+          _demoReconnectDone = false;
           _setPhase('transferring');
         }
       case 'transferring':
-        final total = _totalTransferMs;
-        if (_elapsedTransferMs(now) >= total) {
+        final elapsed = _elapsedTransferMs(now);
+        if (!_demoReconnectDone && elapsed >= 2600 && elapsed < _totalTransferMs - 1800) {
+          _demoReconnectDone = true;
+          _reconnecting = true;
+          _reconnectStartMs = now;
+          _setPhase('reconnecting');
+          _activityPush('session', 'Connection dropped; trying to resume.');
+          break;
+        }
+        if (elapsed >= _totalTransferMs) {
           _finishTransfer();
+        }
+      case 'reconnecting':
+        if (now - _reconnectStartMs >= 1400) {
+          _transferPausedTotalMs += now - _reconnectStartMs;
+          _reconnecting = false;
+          _reconnectRestored = true;
+          _setPhase('transferring');
+          _activityPush('session', 'Transfer resumed where it left off.');
         }
     }
   }
+
+  String get _effectiveRoot => _storageRoot ?? downloadRoot;
 
   int get _totalTransferMs => 6500;
 
@@ -133,7 +225,9 @@ class DemoEngine implements EngineTransport {
       filesDelivered: files.length,
       bytesDelivered: totalBytes,
     );
+    _reconnecting = false;
     _setPhase('completed');
+    _activityPush('transfer', 'Transfer completed.');
   }
 
   void _clearOffer() {
@@ -143,6 +237,8 @@ class DemoEngine implements EngineTransport {
   }
 
   Map<String, dynamic> _snapshot() {
+    _seedDemo();
+    final now = _nowMs;
     final offer = _offerCode == null
         ? null
         : <String, dynamic>{
@@ -168,20 +264,55 @@ class DemoEngine implements EngineTransport {
       'phrase': _phrase,
       'mode': _mode,
       'session_id_short': _sessionIdShort,
-      'download_root': downloadRoot,
+      'download_root': _effectiveRoot,
       'offer_locked': offer?['locked'] == true,
       'discoverable': true,
       'error': null,
       'offer': offer,
-      'manifest': _phase == 'manifest_review' || _phase == 'waiting_accept' || _phase == 'preparing' || _phase == 'transferring' || _phase == 'paused'
+      'manifest': _phase == 'manifest_review' ||
+              _phase == 'waiting_accept' ||
+              _phase == 'preparing' ||
+              _phase == 'transferring' ||
+              _phase == 'paused' ||
+              _phase == 'reconnecting'
           ? _manifest?.toJson()
           : null,
-      'progress': _phase == 'transferring' || _phase == 'paused' ? _progressJson() : null,
+      'progress': _phase == 'transferring' || _phase == 'paused' || _phase == 'reconnecting'
+          ? _progressJson()
+          : null,
       'result': _result?.toJson(),
       'peers': _peersJson(),
       'radar': _radarJson(),
       'outgoing': outgoingJson,
       'outgoing_bytes': outgoingBytes,
+      'trusted_devices': _trustedDevices,
+      'trusted_only': _trustedOnly,
+      'trust_warning': _trustWarning,
+      'trusted_receive': <String, dynamic>{
+        'armed': _trustedReceiveArmed,
+        'expires_in_ms': _trustedReceiveArmed ? math.max(0, _trustedReceiveDeadlineMs - now) : 0,
+        'port': _trustedReceiveArmed ? _trustedReceivePort : 0,
+      },
+      'reconnecting': _reconnecting,
+      'reconnect_deadline_ms': _reconnecting
+          ? math.max(0, 600000 - (_nowMs - _reconnectStartMs))
+          : (_reconnectRestored ? 600000 : 0),
+      'reconnect_restored': _reconnectRestored,
+      'storage_layout': _storageLayout,
+      'can_trust_peer': _pendingTrustAlias != null && _mode != 'trusted',
+      'security': <String, dynamic>{
+        'protocol_version': 1,
+        'suite': 'TLS 1.3 · X25519MLKEM768 · Ed25519 + ML-DSA-65',
+        'trusted_count': _trustedDevices.length,
+        'trusted_only': _trustedOnly,
+        'trust_warning': _trustWarning,
+        'identity_fingerprint': _demoFingerprint,
+        'storage_root': _effectiveRoot,
+        'download_root': _effectiveRoot,
+        'storage_layout': _storageLayout,
+        'in_memory_only': true,
+        'activity': _activity.take(20).toList(growable: false),
+      },
     };
   }
 
@@ -191,22 +322,24 @@ class DemoEngine implements EngineTransport {
       <String, dynamic>{
         'id': 'demo-peer-1',
         'name': "Aarav's Pixel",
-        'role': 'receiver',
-        'offer': true,
-        'can_pair': true,
-        'caps': const <String>['receive'],
-        'port': 47823,
+        'role': 'receiving',
+        'offer': false,
+        'can_pair': false,
+        'can_trusted_receive': true,
+        'caps': const <String>['receive', 'trusted'],
+        'port': 47825,
         'addresses': const <String>['192.168.1.23'],
         'age_secs': 2 + (_tick ~/ 12) % 28,
       },
       <String, dynamic>{
         'id': 'demo-peer-2',
         'name': 'Studio Laptop',
-        'role': 'sender',
-        'offer': false,
-        'can_pair': false,
-        'caps': const <String>['send', 'receive'],
-        'port': 47824,
+        'role': 'receiver',
+        'offer': true,
+        'can_pair': true,
+        'can_trusted_receive': false,
+        'caps': const <String>['receive'],
+        'port': 47823,
         'addresses': const <String>['192.168.1.77'],
         'age_secs': 9 + (_tick ~/ 12) % 40,
       },
@@ -381,6 +514,11 @@ class DemoEngine implements EngineTransport {
         _phrase = null;
         _mode = null;
         _sessionIdShort = null;
+        _pendingTrustAlias = null;
+        _pendingTrustPhrase = null;
+        _reconnecting = false;
+        _reconnectRestored = false;
+        _demoReconnectDone = false;
         _clearOffer();
         _setPhase('idle');
         return _ok();
@@ -391,9 +529,229 @@ class DemoEngine implements EngineTransport {
         _radarHosts.clear();
         _radarRevealed = 0;
         return _ok();
+      case 'set_foreground':
+        final active = cmd['active'] != false;
+        _foreground = active;
+        if (!active) _disarmTrustedReceive('Trusted receive was disarmed when the app left the foreground.');
+        return _ok();
+      case 'trust_peer':
+        return _trustPeer();
+      case 'forget_peer':
+        return _forgetPeer((cmd['id'] ?? '').toString());
+      case 'set_trusted_only':
+        return _setTrustedOnly(cmd['enabled'] == true);
+      case 'arm_trusted_receive':
+        return _armTrustedReceive();
+      case 'stop_trusted_receive':
+        if (!_trustedReceiveArmed) return _fail('Trusted receive is not armed.');
+        _disarmTrustedReceive('Trusted receive was stopped.');
+        return _ok();
+      case 'join_trusted':
+        return _joinTrusted(cmd['targets']);
+      case 'reset_identity':
+        return _resetIdentity();
+      case 'set_storage':
+        return _setStorage(cmd);
+      case 'disconnect_all':
+        return _disconnectAll();
       default:
         return _fail('Unknown command: $name');
     }
+  }
+
+  String _trustPeer() {
+    final alias = _pendingTrustAlias;
+    if (alias == null) return _fail('No device is waiting to be trusted.');
+    if (_mode == 'trusted') return _fail('This device is already trusted.');
+    final phrase = _pendingTrustPhrase ?? 'amber-spark-42';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existing = _trustedDevices.indexWhere((d) => d['alias'] == alias);
+    final fingerprint = existing >= 0
+        ? _trustedDevices[existing]['fingerprint'] as String
+        : '${_demoFingerprint.split(' ').reversed.take(4).join(' ')} ${(_trustedDevices.length + 1).toRadixString(16)}a2c 91de';
+    final entry = <String, dynamic>{
+      'id': existing >= 0 ? _trustedDevices[existing]['id'] : 'demo-trust-${DateTime.now().microsecondsSinceEpoch}',
+      'alias': alias,
+      'phrase': phrase,
+      'fingerprint': fingerprint,
+      'paired_at_ms': existing >= 0 ? _trustedDevices[existing]['paired_at_ms'] : now,
+      'last_seen_ms': now,
+      'protocol_version': 1,
+    };
+    if (existing >= 0) {
+      _trustedDevices[existing] = entry;
+    } else {
+      _trustedDevices.add(entry);
+    }
+    _pendingTrustAlias = null;
+    _pendingTrustPhrase = null;
+    _activityPush('trust', existing >= 0 ? 'A trusted device was refreshed.' : 'A device was added to your trusted list.');
+    return _ok();
+  }
+
+  String _forgetPeer(String id) {
+    if (id.isEmpty) return _fail('Missing device id.');
+    final index = _trustedDevices.indexWhere((d) => d['id'] == id);
+    if (index < 0) return _fail('That device is not in your trusted list.');
+    final alias = _trustedDevices[index]['alias']?.toString() ?? 'Device';
+    _trustedDevices.removeAt(index);
+    _activityPush('trust', '$alias was removed from your trusted list.');
+    if (_trustedReceiveArmed) _disarmTrustedReceive('Trusted receive was stopped because a device was forgotten.');
+    if (_phase != 'idle' && _phase != 'offer' && !_phaseIsTerminal && _peerAlias == alias) {
+      _result = _DemoResult(
+        kind: 'cancelled',
+        title: 'Transfer cancelled',
+        message: 'The trusted device was forgotten, so the session ended.',
+        files: const <Map<String, dynamic>>[],
+        filesDelivered: 0,
+        bytesDelivered: 0,
+      );
+      _reconnecting = false;
+      _setPhase('cancelled');
+    }
+    return _ok();
+  }
+
+  bool get _phaseIsTerminal =>
+      _phase == 'completed' || _phase == 'declined' || _phase == 'cancelled' || _phase == 'failed';
+
+  String _setTrustedOnly(bool enabled) {
+    if (_trustedOnly != enabled) {
+      _trustedOnly = enabled;
+      _activityPush('trust', enabled ? 'Trusted-only mode was turned on.' : 'Trusted-only mode was turned off.');
+    }
+    if (enabled && _phase == 'offer') {
+      _clearOffer();
+      _localRole = '';
+      _setPhase('idle');
+    }
+    return _ok();
+  }
+
+  String _armTrustedReceive() {
+    if (!_foreground) return _fail('Bring Liora to the foreground before arming trusted receive.');
+    if (_phase != 'idle' && _phase != 'offer') return _fail('A session is already active.');
+    if (_trustWarning != null) {
+      return _fail('The trusted-device list failed its integrity check. Re-pair a device first.');
+    }
+    if (_trustedDevices.isEmpty) return _fail('Trust a device before arming trusted receive.');
+    if (_phase == 'offer') {
+      _clearOffer();
+      _localRole = '';
+      _setPhase('idle');
+    }
+    _trustedReceiveArmed = true;
+    _trustedReceiveDeadlineMs = _nowMs + 300000;
+    _activityPush('session', 'Trusted receive was armed.');
+    return _ok();
+  }
+
+  String _joinTrusted(dynamic targetsRaw) {
+    if (!_foreground) return _fail('Bring Liora to the foreground before connecting.');
+    if (_phase != 'idle') return _fail('A session is already active.');
+    if (_trustWarning != null) return _fail('The trusted-device list failed its integrity check.');
+    if (_trustedDevices.isEmpty) return _fail('No trusted devices yet.');
+    if (_outgoing.isEmpty) return _fail('Choose at least one file before connecting.');
+    String? host;
+    var port = 0;
+    if (targetsRaw is List && targetsRaw.isNotEmpty) {
+      final first = targetsRaw.first;
+      if (first is Map) {
+        host = first['host']?.toString();
+        port = (first['port'] as num?)?.toInt() ?? 0;
+      }
+    }
+    if (host != null && host.isNotEmpty && port == 0) {
+      return _fail('No trusted device is reachable right now.');
+    }
+    // The preview always advertises one armed trusted receiver.
+    final targetName = "Aarav's Pixel";
+    final trusted = _trustedDevices.where((d) => d['alias'] == targetName).toList();
+    _clearOffer();
+    _localRole = 'sender';
+    _peerAlias = targetName;
+    _phrase = trusted.isNotEmpty ? trusted.first['phrase']?.toString() : null;
+    _mode = 'trusted';
+    _sessionIdShort = 'demo-${(_random.nextInt(0xFFFF)).toRadixString(16).padLeft(4, '0')}';
+    _result = null;
+    _manifest = null;
+    _pendingTrustAlias = null;
+    _pendingTrustPhrase = null;
+    _reconnecting = false;
+    _reconnectRestored = false;
+    _demoReconnectDone = false;
+    _disarmTrustedReceive('Trusted receive was armed and used by a trusted sender.');
+    _setPhase('connecting');
+    return _ok();
+  }
+
+  String _resetIdentity() {
+    if (_phase != 'offer' && !_phaseIsTerminal && _phase != 'idle') {
+      _result = _DemoResult(
+        kind: 'cancelled',
+        title: 'Transfer cancelled',
+        message: 'This device identity was reset, so the session ended.',
+        files: const <Map<String, dynamic>>[],
+        filesDelivered: 0,
+        bytesDelivered: 0,
+      );
+      _reconnecting = false;
+      _setPhase('cancelled');
+    } else if (_phase == 'offer') {
+      _clearOffer();
+      _localRole = '';
+      _setPhase('idle');
+    }
+    _disarmTrustedReceive('Trusted receive was disarmed because the identity was reset.');
+    _trustedDevices.clear();
+    _trustedOnly = false;
+    _trustWarning = null;
+    _pendingTrustAlias = null;
+    _pendingTrustPhrase = null;
+    _demoFingerprint = List<String>.generate(
+      8,
+      (_) => _random.nextInt(0x10000).toRadixString(16).padLeft(4, '0'),
+    ).join(' ');
+    _activityPush('session', 'This device\'s identity was reset.');
+    return _ok();
+  }
+
+  String _setStorage(Map<String, dynamic> cmd) {
+    final layout = (cmd['layout'] ?? '').toString();
+    if (layout != 'categories' && layout != 'single_folder') {
+      return _fail("layout must be 'categories' or 'single_folder'");
+    }
+    if (_phase != 'idle' && _phase != 'offer' && !_phaseIsTerminal) {
+      return _fail('A session is already active.');
+    }
+    final root = (cmd['root'] ?? '').toString().trim();
+    if (root.isNotEmpty) _storageRoot = root;
+    _storageLayout = layout;
+    _activityPush('session', 'Storage layout was changed.');
+    return _ok();
+  }
+
+  String _disconnectAll() {
+    if (_phase == 'offer') _clearOffer();
+    if (_phase != 'idle' && !_phaseIsTerminal) {
+      // Cancel the active session's worker quietly, then clear all state.
+    }
+    _result = null;
+    _manifest = null;
+    _localRole = '';
+    _peerAlias = null;
+    _phrase = null;
+    _mode = null;
+    _sessionIdShort = null;
+    _pendingTrustAlias = null;
+    _pendingTrustPhrase = null;
+    _reconnecting = false;
+    _reconnectRestored = false;
+    _demoReconnectDone = false;
+    _disarmTrustedReceive('Trusted receive was stopped by Disconnect all.');
+    _setPhase('idle');
+    _activityPush('session', 'All connections were disconnected.');
+    return _ok();
   }
 
   String _ok() => '{"ok":true}';
@@ -427,19 +785,33 @@ class DemoEngine implements EngineTransport {
 
   String _startOffer(String role) {
     if (role != 'sender' && role != 'receiver') return _fail('role must be sender or receiver');
+    if (_trustedOnly) {
+      return _fail('Trusted-only mode is on. Turn it off in Trusted to pair with a new code.');
+    }
     if (_phase != 'idle' && _phase != 'offer') return _fail('Finish the current session first');
     if (role == 'sender' && _outgoing.isEmpty) return _fail('Add at least one file before sharing');
+    _disarmTrustedReceive('Trusted receive was stopped because a pairing offer was opened.');
     final raw = List<String>.generate(8, (_) => _codeAlphabet[_random.nextInt(_codeAlphabet.length)]).join();
     final code = '${raw.substring(0, 4)}-${raw.substring(4)}';
     _localRole = role;
     _offerCode = code;
     _offerUri = 'liora://pair?code=${raw.toLowerCase()}&port=47823&host=192.168.1.42&role=$role';
     _offerDeadlineMs = _nowMs + _offerDurationMs;
+    _pendingTrustAlias = null;
+    _pendingTrustPhrase = null;
+    _result = null;
+    _manifest = null;
+    _reconnecting = false;
+    _reconnectRestored = false;
+    _demoReconnectDone = false;
     _setPhase('offer');
     return _ok();
   }
 
   String _join(String value, String mode, {String? hostRole}) {
+    if (_trustedOnly) {
+      return _fail('Trusted-only mode is on. Turn it off in Trusted to pair with a new code.');
+    }
     if (_phase != 'idle') return _fail('Finish the current session first');
     String role;
     if (mode == 'code') {
@@ -459,6 +831,7 @@ class DemoEngine implements EngineTransport {
         return _fail("That code didn't work or is no longer valid. Check the 8 characters and try again.");
       }
     }
+    _disarmTrustedReceive('Trusted receive was stopped because a pairing session started.');
     _localRole = role;
     _peerAlias = role == 'sender' ? "Aarav's Pixel" : 'Studio Laptop';
     _phrase = 'amber-spark-42';
@@ -466,6 +839,11 @@ class DemoEngine implements EngineTransport {
     _sessionIdShort = 'demo-${(_random.nextInt(0xFFFF)).toRadixString(16).padLeft(4, '0')}';
     _result = null;
     _manifest = null;
+    _reconnecting = false;
+    _reconnectRestored = false;
+    _demoReconnectDone = false;
+    _pendingTrustAlias = _peerAlias;
+    _pendingTrustPhrase = _phrase;
     _setPhase('connecting');
     return _ok();
   }
@@ -490,7 +868,12 @@ class DemoEngine implements EngineTransport {
       filesDelivered: 0,
       bytesDelivered: 0,
     );
+    _reconnecting = false;
+    _reconnectRestored = false;
+    _pendingTrustAlias = null;
+    _pendingTrustPhrase = null;
     _setPhase('cancelled');
+    _activityPush('session', 'Transfer cancelled.');
     return _ok();
   }
 }
@@ -656,7 +1039,7 @@ class _DemoManifest {
     }
   }
 
-  static _DemoManifest incoming(String downloadRoot) {
+  static _DemoManifest incoming(String downloadRoot, {String layout = 'categories'}) {
     const raw = <List<dynamic>>[
       <dynamic>['photos/sunset.jpg', 4404019],
       <dynamic>['photos/beach.png', 3250586],
@@ -698,13 +1081,15 @@ class _DemoManifest {
       entries: entries,
       totalDirs: 4,
       dangerReasons: const <String>['Executable or installer (.apk)'],
-      destinationHint: 'Images → Pictures/Liora · Documents → Download/Liora/Documents · '
-          'Archives → Download/Liora/Archives · Apps → Download/Liora/Apps',
+      destinationHint: layout == 'single_folder'
+          ? 'Files are saved into category folders inside $downloadRoot'
+          : 'Images → Pictures/Liora · Documents → Download/Liora/Documents · '
+              'Archives → Download/Liora/Archives · Apps → Download/Liora/Apps',
       resultFiles: resultFiles,
     );
   }
 
-  static _DemoManifest outgoing(List<_DemoOutgoing> outgoing) {
+  static _DemoManifest outgoing(List<_DemoOutgoing> outgoing, {String layout = 'categories', String root = ''}) {
     final entries = <Map<String, dynamic>>[];
     final resultFiles = <Map<String, dynamic>>[];
     for (var i = 0; i < outgoing.length; i++) {
@@ -739,7 +1124,9 @@ class _DemoManifest {
       entries: entries,
       totalDirs: 0,
       dangerReasons: reasons,
-      destinationHint: 'The receiver chooses where files land after reviewing the list.',
+      destinationHint: layout == 'single_folder'
+          ? 'The receiver chooses where files land after reviewing the list. Their save root is $root/<Category>/.'
+          : 'The receiver chooses where files land after reviewing the list.',
       resultFiles: resultFiles,
     );
   }

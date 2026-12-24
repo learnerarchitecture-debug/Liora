@@ -19,13 +19,25 @@ use crate::update;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Map a stored preference to a theme mode and resolve `System` against the OS.
+fn resolve_theme_mode(ctx: &egui::Context, pref: prefs::ThemeMode) -> ThemeMode {
+    let mode = match pref {
+        prefs::ThemeMode::System => ThemeMode::System,
+        prefs::ThemeMode::Light => ThemeMode::Light,
+        prefs::ThemeMode::Dark => ThemeMode::Dark,
+    };
+    resolve_mode(ctx, mode)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Home,
     Send,
     Receive,
     Radar,
+    Trusted,
     Settings,
+    Security,
 }
 
 impl Screen {
@@ -35,7 +47,9 @@ impl Screen {
             Screen::Send => "Send",
             Screen::Receive => "Receive",
             Screen::Radar => "Radar",
+            Screen::Trusted => "Trusted",
             Screen::Settings => "Settings",
+            Screen::Security => "Security",
         }
     }
 
@@ -45,7 +59,9 @@ impl Screen {
             Screen::Send => Icon::Send,
             Screen::Receive => Icon::Receive,
             Screen::Radar => Icon::Radar,
+            Screen::Trusted => Icon::Shield,
             Screen::Settings => Icon::Settings,
+            Screen::Security => Icon::Shield,
         }
     }
 
@@ -55,7 +71,9 @@ impl Screen {
             Screen::Send => "Ctrl+2",
             Screen::Receive => "Ctrl+3",
             Screen::Radar => "Ctrl+4",
+            Screen::Trusted => "Ctrl+6",
             Screen::Settings => "Ctrl+5",
+            Screen::Security => "Ctrl+7",
         }
     }
 }
@@ -111,13 +129,24 @@ pub struct LioraApp {
     /// Current Windows capture-shield state (true while pairing material is
     /// visible on screen).
     capture_shield: bool,
+    /// Resolved appearance theme (System follows the OS).
+    theme_mode: ThemeMode,
+    /// Selected UI language tag (English ships in v1.0).
+    pub ui_language: String,
 }
 
 impl LioraApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, download_root: PathBuf, alias: String) -> Self {
-        install(&cc.egui_ctx);
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        data_dir: PathBuf,
+        download_root: PathBuf,
+        alias: String,
+    ) -> Self {
+        // Load prefs early so the initial theme matches the stored preference.
         let engine = EngineHandle::new(data_dir, download_root, alias.clone());
         let prefs = prefs::UiPrefs::load(&engine.data_dir);
+        let theme_mode = resolve_theme_mode(&cc.egui_ctx, prefs.theme());
+        install(&cc.egui_ctx, theme_mode);
         let snap = engine.snapshot().unwrap_or_default();
         let alias_input = if snap.local_alias.trim().is_empty() {
             alias
@@ -146,14 +175,35 @@ impl LioraApp {
             focus_code: false,
             last_phase,
             update: update::UpdateController::new(),
+            ui_language: if prefs.language.trim().is_empty() {
+                "en".to_string()
+            } else {
+                prefs.language.clone()
+            },
             prefs,
             capture_shield: false,
+            theme_mode,
         }
     }
 
     /// Persist the desktop UI preferences.
     pub fn save_prefs(&mut self) {
         self.prefs.save(&self.engine.data_dir);
+    }
+
+    /// Change the appearance theme, re-apply the egui style, and persist.
+    pub fn set_theme_mode(&mut self, ctx: &egui::Context, mode: ThemeMode) {
+        self.theme_mode = mode;
+        self.prefs.theme_mode = match mode {
+            ThemeMode::System => "system",
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+        }
+        .to_string();
+        self.save_prefs();
+        let resolved = resolve_mode(ctx, mode);
+        apply_style(ctx, resolved);
+        ctx.request_repaint();
     }
 
     /// Opt in/out of starting Liora at sign-in, applying the OS entry and
@@ -210,7 +260,10 @@ impl LioraApp {
         let active = self.snap.is_offer()
             || self.snap.radar.scanning
             || self.update.is_busy()
-            || matches!(self.snap.phase(), "transferring" | "preparing" | "connecting" | "paused");
+            || matches!(
+                self.snap.phase(),
+                "transferring" | "preparing" | "connecting" | "paused"
+            );
         ctx.request_repaint_after(Duration::from_millis(if active { 100 } else { 200 }));
     }
 
@@ -249,7 +302,10 @@ impl LioraApp {
 
         // If the engine cleared the outgoing queue (dismiss/clear), drop our
         // local path mirror so the next pick doesn't resurrect old files.
-        if self.snap.outgoing.is_empty() == false && snap.outgoing.is_empty() && self.snap.phase() != "offer" {
+        if self.snap.outgoing.is_empty() == false
+            && snap.outgoing.is_empty()
+            && self.snap.phase() != "offer"
+        {
             self.selected_paths.clear();
         }
 
@@ -258,17 +314,26 @@ impl LioraApp {
         if let Some(offer) = &snap.offer {
             let key = format!("{}|{}", offer.uri, offer.code);
             let engine_ms = offer.expires_in_ms;
-            let local_ms = self.offer_deadline.map(|d| d.saturating_duration_since(now).as_millis() as u64);
+            let local_ms = self
+                .offer_deadline
+                .map(|d| d.saturating_duration_since(now).as_millis() as u64);
             let needs_sync = key != self.offer_key
                 || self.offer_deadline.is_none()
                 || engine_ms == 0
-                || local_ms.map(|l| l.abs_diff(engine_ms) > 1_500).unwrap_or(true);
+                || local_ms
+                    .map(|l| l.abs_diff(engine_ms) > 1_500)
+                    .unwrap_or(true);
             if needs_sync {
                 self.offer_key = key;
                 self.offer_total_ms = engine_ms.max(1).min(60_000);
                 self.offer_deadline = Some(now + Duration::from_millis(engine_ms));
             }
-            if self.qr_cache.as_ref().map(|(u, _)| u != &offer.uri).unwrap_or(true) {
+            if self
+                .qr_cache
+                .as_ref()
+                .map(|(u, _)| u != &offer.uri)
+                .unwrap_or(true)
+            {
                 if let Some(tex) = ui::make_qr_texture(ctx, &offer.uri) {
                     self.qr_cache = Some((offer.uri.clone(), tex));
                 } else {
@@ -420,10 +485,7 @@ impl LioraApp {
     // ---------------------------------------------------------------------
 
     pub fn create_offer(&mut self, role: &str) {
-        if role == "sender"
-            && self.snap.outgoing.is_empty()
-            && self.selected_paths.is_empty()
-        {
+        if role == "sender" && self.snap.outgoing.is_empty() && self.selected_paths.is_empty() {
             self.toast(
                 ToastKind::Error,
                 "Choose at least one file or folder before creating a sender offer.",
@@ -450,11 +512,17 @@ impl LioraApp {
     pub fn join_qr(&mut self, raw: &str) {
         let uri = raw.trim();
         if uri.is_empty() {
-            self.toast(ToastKind::Error, "Paste the liora:// link from the other device first.");
+            self.toast(
+                ToastKind::Error,
+                "Paste the liora:// link from the other device first.",
+            );
             return;
         }
         if !uri.to_ascii_lowercase().starts_with("liora://") {
-            self.toast(ToastKind::Error, "That doesn't look like a Liora QR link (expected liora://…).");
+            self.toast(
+                ToastKind::Error,
+                "That doesn't look like a Liora QR link (expected liora://…).",
+            );
             return;
         }
         self.session_detour = false;
@@ -465,7 +533,10 @@ impl LioraApp {
 
     pub fn join_code(&mut self, raw: &str, host_role: &str) {
         let Some(code) = ui::normalize_code_for_send(raw) else {
-            self.toast(ToastKind::Error, "Enter the 8-character code shown on the other device (XXXX-XXXX).");
+            self.toast(
+                ToastKind::Error,
+                "Enter the 8-character code shown on the other device (XXXX-XXXX).",
+            );
             return;
         };
         self.session_detour = false;
@@ -537,6 +608,117 @@ impl LioraApp {
     }
 
     // ---------------------------------------------------------------------
+    // Trusted devices / trusted-only / trusted receive
+    // ---------------------------------------------------------------------
+
+    /// Explicit opt-in to trust the device from the last QR/CODE session.
+    pub fn trust_peer(&mut self) {
+        if self.cmd_with_toast(
+            json!({ "cmd": "trust_peer" }),
+            "Device added to your trusted list.",
+        ) {
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    pub fn forget_peer(&mut self, id: &str) {
+        if self.cmd_with_toast(json!({ "cmd": "forget_peer", "id": id }), "Device removed.") {
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    pub fn set_trusted_only(&mut self, enabled: bool) {
+        if self.cmd(json!({ "cmd": "set_trusted_only", "enabled": enabled })) {
+            self.toast(
+                ToastKind::Info,
+                if enabled {
+                    "Trusted-only mode is on. New QR/code pairing is blocked."
+                } else {
+                    "Trusted-only mode is off."
+                },
+            );
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    pub fn arm_trusted_receive(&mut self) {
+        if self.cmd(json!({ "cmd": "arm_trusted_receive" })) {
+            self.toast(
+                ToastKind::Success,
+                "Trusted receive is armed for 5 minutes.",
+            );
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    pub fn stop_trusted_receive(&mut self) {
+        if self.cmd(json!({ "cmd": "stop_trusted_receive" })) {
+            self.toast(ToastKind::Info, "Trusted receive stopped.");
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    /// Reconnect to a nearby device that is armed for trusted receive.
+    pub fn join_trusted(&mut self, host: &str, port: u16) {
+        self.session_detour = false;
+        if self.cmd(json!({ "cmd": "join_trusted", "targets": [ { "host": host, "port": port } ] }))
+        {
+            self.toast(ToastKind::Info, "Connecting to trusted device…");
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    pub fn reset_identity(&mut self) {
+        if self.cmd_with_toast(
+            json!({ "cmd": "reset_identity" }),
+            "This device's identity was reset. Re-pair devices you trust.",
+        ) {
+            self.selected_paths.clear();
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    pub fn disconnect_all(&mut self) {
+        if self.cmd(json!({ "cmd": "disconnect_all" })) {
+            self.toast(ToastKind::Info, "All connections were disconnected.");
+            self.session_detour = false;
+            self.screen = Screen::Home;
+            self.selected_paths.clear();
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Storage
+    // ---------------------------------------------------------------------
+
+    pub fn set_storage_layout(&mut self, layout: &str, root: Option<&str>) {
+        let mut cmd = json!({ "cmd": "set_storage", "layout": layout });
+        if let Some(r) = root {
+            cmd["root"] = json!(r);
+        }
+        if self.cmd(cmd) {
+            self.toast(ToastKind::Success, "Storage settings updated.");
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    /// Pick a single-folder root via the native folder dialog.
+    pub fn choose_storage_root(&mut self) {
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choose where received files are saved")
+            .pick_folder()
+        {
+            let layout = if self.snap.storage_layout == "single_folder" {
+                "single_folder"
+            } else {
+                "categories"
+            };
+            self.set_storage_layout(layout, Some(&folder.to_string_lossy()));
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // Derived state
     // ---------------------------------------------------------------------
 
@@ -545,8 +727,15 @@ impl LioraApp {
             return 0;
         }
         match self.offer_deadline {
-            Some(deadline) => deadline.saturating_duration_since(Instant::now()).as_millis() as u64,
-            None => self.snap.offer.as_ref().map(|o| o.expires_in_ms).unwrap_or(0),
+            Some(deadline) => deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64,
+            None => self
+                .snap
+                .offer
+                .as_ref()
+                .map(|o| o.expires_in_ms)
+                .unwrap_or(0),
         }
     }
 
@@ -562,8 +751,10 @@ impl LioraApp {
             match self.snap.phase() {
                 "offer" => View::Offer,
                 "manifest_review" if self.snap.manifest.is_some() => View::Manifest,
-                "connecting" | "selecting" | "awaiting_manifest" | "manifest_review" | "waiting_accept"
-                | "preparing" | "transferring" | "paused" => View::Progress,
+                "connecting" | "selecting" | "awaiting_manifest" | "manifest_review"
+                | "waiting_accept" | "preparing" | "transferring" | "paused" | "reconnecting" => {
+                    View::Progress
+                }
                 "completed" | "declined" | "cancelled" | "failed" => View::Result,
                 _ => View::Screen(self.screen),
             }
@@ -598,6 +789,8 @@ impl LioraApp {
                     Some(Screen::Receive)
                 } else if i.key_pressed(egui::Key::Num4) {
                     Some(Screen::Radar)
+                } else if i.key_pressed(egui::Key::Num6) {
+                    Some(Screen::Trusted)
                 } else {
                     None
                 }
@@ -607,6 +800,9 @@ impl LioraApp {
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Num5)) {
                 self.go(Screen::Settings);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Num7)) {
+                self.go(Screen::Security);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::O)) {
                 self.choose_files();
@@ -650,13 +846,26 @@ impl LioraApp {
         let session_active = self.snap.has_session_view();
         if session_active {
             let selected = !self.session_detour && view != View::Screen(self.screen);
-            if nav_item(ui, Icon::Shield, "Active session", selected, Some("Return to the current session")) {
+            if nav_item(
+                ui,
+                Icon::Shield,
+                "Active session",
+                selected,
+                Some("Return to the current session"),
+            ) {
                 self.show_session();
             }
             ui.add_space(4.0);
         }
 
-        for screen in [Screen::Home, Screen::Send, Screen::Receive, Screen::Radar, Screen::Settings] {
+        for screen in [
+            Screen::Home,
+            Screen::Send,
+            Screen::Receive,
+            Screen::Radar,
+            Screen::Trusted,
+            Screen::Settings,
+        ] {
             let selected = match view {
                 View::Screen(s) => s == screen,
                 _ => false,
@@ -664,6 +873,25 @@ impl LioraApp {
             let hint = format!("{} ({})", screen.title(), screen.shortcut());
             if nav_item(ui, screen.icon(), screen.title(), selected, Some(&hint)) {
                 self.go(screen);
+            }
+        }
+
+        ui.add_space(8.0);
+
+        // Security Center is pinned above the protection footer (doc 03 §2.1).
+        {
+            let selected = matches!(view, View::Screen(Screen::Security));
+            if nav_item(
+                ui,
+                Icon::Shield,
+                "Security Center",
+                selected,
+                Some(&format!(
+                    "Security Center ({})",
+                    Screen::Security.shortcut()
+                )),
+            ) {
+                self.go(Screen::Security);
             }
         }
 
@@ -758,12 +986,7 @@ impl LioraApp {
         ui.add_space(10.0);
 
         if let Some(err) = self.engine.error.clone() {
-            ui::banner(
-                ui,
-                ui::BannerKind::Danger,
-                "Engine unavailable",
-                &err,
-            );
+            ui::banner(ui, ui::BannerKind::Danger, "Engine unavailable", &err);
             ui.add_space(8.0);
             if ui::button(ui, "Retry engine", ui::ButtonKind::Secondary) {
                 self.retry_engine();
@@ -789,13 +1012,42 @@ impl LioraApp {
             }
         }
 
+        // In-session reconnect / resume state (doc 06 §10).
+        if self.snap.reconnecting {
+            let secs = self.snap.reconnect_deadline_ms / 1000;
+            ui::banner(
+                ui,
+                ui::BannerKind::Warning,
+                "Reconnecting…",
+                &format!(
+                    "The connection dropped. Trying to resume — {}s left before partial files are removed.",
+                    secs
+                ),
+            );
+            ui.add_space(10.0);
+        } else if self.snap.reconnect_restored && self.snap.is_active_session() {
+            ui::banner(
+                ui,
+                ui::BannerKind::Success,
+                "Connection restored",
+                if self.snap.phase() == "paused" {
+                    "Paused — connection restored. Resume to continue."
+                } else {
+                    "The transfer resumed where it left off."
+                },
+            );
+            ui.add_space(10.0);
+        }
+
         match self.current_view() {
             View::Screen(screen) => match screen {
                 Screen::Home => screens::home::ui(self, ui),
                 Screen::Send => screens::send::ui(self, ui),
                 Screen::Receive => screens::receive::ui(self, ui),
                 Screen::Radar => screens::radar::ui(self, ui),
+                Screen::Trusted => screens::trusted::ui(self, ui),
                 Screen::Settings => screens::settings::ui(self, ui),
+                Screen::Security => screens::security::ui(self, ui),
             },
             View::Offer => screens::session::offer_ui(self, ui),
             View::Manifest => screens::session::manifest_ui(self, ui),
@@ -828,7 +1080,8 @@ impl LioraApp {
                     .inner_margin(Margin::symmetric(16, 10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                             ui::paint_icon(ui.painter(), icon, rect, color);
                             ui.label(RichText::new(label).font(strong(13.0)).color(color));
                             ui.add(
@@ -850,7 +1103,10 @@ impl LioraApp {
             return;
         }
         let rect = ctx.content_rect();
-        let painter = ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::new("liora-drop-bg")));
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            Order::Foreground,
+            Id::new("liora-drop-bg"),
+        ));
         painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(7, 10, 20, 190));
         painter.rect_stroke(
             rect.shrink(18.0),
@@ -874,7 +1130,11 @@ impl LioraApp {
                             ui::paint_mark(ui.painter(), r, true);
                             ui.add_space(6.0);
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("Drop to send").font(heading(24.0)).color(TEXT));
+                                ui.label(
+                                    RichText::new("Drop to send")
+                                        .font(heading(24.0))
+                                        .color(TEXT),
+                                );
                                 ui.label(
                                     RichText::new("Release to queue these files in Liora.")
                                         .font(body(13.5))
@@ -921,16 +1181,12 @@ impl eframe::App for LioraApp {
             });
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(BG)
-                    .inner_margin(Margin {
-                        left: 30,
-                        right: 30,
-                        top: 16,
-                        bottom: 14,
-                    }),
-            )
+            .frame(egui::Frame::NONE.fill(BG).inner_margin(Margin {
+                left: 30,
+                right: 30,
+                top: 16,
+                bottom: 14,
+            }))
             .show(ui, |ui| {
                 self.content_ui(ui);
             });
@@ -958,9 +1214,7 @@ impl eframe::App for LioraApp {
 /// material (QR/code) is visible. No-op on non-Windows targets.
 #[cfg(target_os = "windows")]
 fn set_capture_shield(exclude: bool) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetWindowDisplayAffinity,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetWindowDisplayAffinity};
     // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+); WDA_NONE re-enables capture.
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
     const WDA_NONE: u32 = 0;
@@ -968,7 +1222,11 @@ fn set_capture_shield(exclude: bool) {
     unsafe {
         let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
         if !hwnd.is_null() {
-            let affinity = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+            let affinity = if exclude {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
             let _ = SetWindowDisplayAffinity(hwnd, affinity);
         }
     }
@@ -987,12 +1245,17 @@ fn nav_item(ui: &mut Ui, icon: Icon, label: &str, selected: bool, tooltip: Optio
 
     if selected {
         ui.painter().rect_filled(rect, radius, SURFACE);
-        ui.painter()
-            .rect_stroke(rect, radius, Stroke::new(1.0, BORDER_SOFT), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, BORDER_SOFT),
+            StrokeKind::Inside,
+        );
         let bar = Rect::from_min_size(rect.min + vec2(0.0, 9.0), vec2(3.0, 26.0));
         ui::paint_beam_round_rect(ui.painter(), bar, 1.5);
     } else if hovered {
-        ui.painter().rect_filled(rect, radius, ui::tint(SURFACE, 170));
+        ui.painter()
+            .rect_filled(rect, radius, ui::tint(SURFACE, 170));
     }
 
     let fg = if selected {

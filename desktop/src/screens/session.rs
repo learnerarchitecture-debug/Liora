@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Layout, Margin, RichText, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, vec2,
+    self, Align, Align2, Color32, CornerRadius, Layout, Margin, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, Ui, vec2,
 };
 use serde_json::json;
 
@@ -637,7 +637,11 @@ pub fn manifest_ui(app: &mut LioraApp, ui: &mut Ui) {
 fn summary_card(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(label).font(strong(12.5)).color(TEXT_SECONDARY));
+        ui.label(
+            RichText::new(label)
+                .font(strong(12.5))
+                .color(TEXT_SECONDARY),
+        );
         ui.add_space(2.0);
         ui.label(RichText::new(value).font(heading(28.0)).color(color));
     });
@@ -667,6 +671,37 @@ pub fn progress_ui(app: &mut LioraApp, ui: &mut Ui) {
                     phrase_card(ui, &phrase);
                     ui.add_space(12.0);
                 }
+            }
+
+            // Explicit "Trust this device" opt-in (QR/CODE sessions only).
+            if app.snap.can_trust_peer
+                && !matches!(phase.as_str(), "completed" | "declined" | "cancelled" | "failed")
+            {
+                ui::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Trust this device?")
+                                    .font(strong(14.0))
+                                    .color(TEXT),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Save its public key so it can reconnect later without a code. You can revoke it in Trusted.",
+                                )
+                                .font(body(12.0))
+                                .color(TEXT_SECONDARY),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui::button(ui, "Trust", ui::ButtonKind::Primary) {
+                                app.trust_peer();
+                            }
+                        });
+                    });
+                });
+                ui.add_space(12.0);
             }
 
             ui::card(ui, |ui| {
@@ -875,6 +910,7 @@ fn phase_label(phase: &str) -> &'static str {
         "preparing" => "Preparing",
         "transferring" => "Transferring",
         "paused" => "Paused",
+        "reconnecting" => "Reconnecting",
         _ => "Session",
     }
 }
@@ -892,7 +928,9 @@ fn progress_copy(phase: &str, role: &str, peer: &str) -> (String, String) {
             if role == "receiver" {
                 (
                     "Waiting for the sender to choose files…".to_string(),
-                    format!("{peer} is picking what to send. The file list will appear here for you to review."),
+                    format!(
+                        "{peer} is picking what to send. The file list will appear here for you to review."
+                    ),
                 )
             } else {
                 (
@@ -942,6 +980,10 @@ fn progress_copy(phase: &str, role: &str, peer: &str) -> (String, String) {
         "paused" => (
             "Transfer paused".to_string(),
             "Nothing is lost. Resume when both devices are ready, or cancel to stop.".to_string(),
+        ),
+        "reconnecting" => (
+            "Reconnecting…".to_string(),
+            "The connection dropped. Trying to resume the transfer where it left off.".to_string(),
         ),
         _ => (
             "Session in progress".to_string(),
@@ -1233,7 +1275,9 @@ fn default_message(phase: &str) -> &'static str {
         "completed" => "All files were delivered and verified.",
         "declined" => "The receiver declined the files. Nothing was saved.",
         "cancelled" => "The session was cancelled before it finished.",
-        "failed" => "The transfer couldn’t finish. Check that both devices are still on the same network and try again.",
+        "failed" => {
+            "The transfer couldn’t finish. Check that both devices are still on the same network and try again."
+        }
         _ => "This session has ended.",
     }
 }

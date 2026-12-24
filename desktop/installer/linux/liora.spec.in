@@ -1,0 +1,25 @@
+Name: liora
+Version: @VERSION@
+Release: 1
+Summary: Private, direct, encrypted LAN file transfer
+License: Proprietary
+URL: https://github.com/learnerarchitecture-debug/Liora
+BuildArch: @RPM_ARCH@
+Requires: glibc, fontconfig, freetype, libX11, libXcursor, libXrandr, libXi, libxkbcommon, libwayland-client, libwayland-cursor, libwayland-egl, libEGL, libGL
+Recommends: mesa-libVulkan
+
+%description
+Liora transfers files and folders directly between nearby devices on the same
+local network. Pair once with a QR code or an 8-character code, then send
+encrypted with TLS 1.3 and hybrid post-quantum key exchange. No account, no
+cloud, no telemetry, and no internet connection required.
+
+%install
+mkdir -p %{buildroot}
+cp -a @STAGE@/. %{buildroot}/
+
+%files
+/usr/bin/liora-desktop
+/usr/share/applications/liora.desktop
+/usr/share/metainfo/com.ayushgupta.liora.metainfo.xml
+/usr/share/icons/hicolor/*/apps/liora.png

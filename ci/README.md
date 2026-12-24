@@ -3,6 +3,9 @@
 Workflows live in `.github/workflows/`:
 
 - `ci.yml` — every push to `main` and every pull request:
+  - **desktop-linux**: Linux desktop build + tests on `ubuntu-22.04` and a
+    `.deb`/`.rpm` packaging smoke test via
+    `desktop/installer/linux/build-linux-packages.sh`.
   - **rust-core**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`,
     `cargo test --workspace` (in `core/`).
   - **desktop**: `cargo test --release --locked -p liora-desktop` and a release
@@ -14,6 +17,11 @@ Workflows live in `.github/workflows/`:
   `liora-sbom.cdx.json`, `SHA256SUMS` and release notes, then creates a
   **draft** GitHub Release. A maintainer reviews artifacts/signatures and
   publishes the draft manually. Signing secrets are scoped to this workflow.
+  A separate `linux-package` job on `ubuntu-22.04` builds the Linux x86_64
+  release binary and packages it via `desktop/installer/linux/build-linux-packages.sh`
+  (AppImage + `.deb` + `.rpm`, using an extracted `appimagetool`), uploading
+  them for the Windows release job to attach to the draft release. See
+  `desktop/installer/linux/README.md` (Linux packages are unsigned).
 
 Scripts (run locally too, Node 20+):
 

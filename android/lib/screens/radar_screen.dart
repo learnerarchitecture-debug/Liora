@@ -157,12 +157,12 @@ class _RadarScreenState extends State<RadarScreen> {
                             : 'Tap “Scan network” to see which devices are reachable on your Wi-Fi or hotspot.',
                       )
                     else
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 18),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
                         child: Column(
                           children: <Widget>[
-                            BeamDots(color: LioraColors.ion400),
-                            SizedBox(height: 10),
+                            const BeamDots(color: LioraColors.ion400),
+                            const SizedBox(height: 10),
                             Text('Probing the local network…', style: TextStyle(color: LioraColors.textSecondary, fontSize: 13)),
                           ],
                         ),

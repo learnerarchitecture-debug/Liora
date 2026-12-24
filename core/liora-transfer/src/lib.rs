@@ -462,15 +462,16 @@ mod tests {
             })
             .collect();
         let chunks = chunk_manifest(&entries);
-        assert!(chunks.len() > 1, "expected multiple chunks, got {}", chunks.len());
+        assert!(
+            chunks.len() > 1,
+            "expected multiple chunks, got {}",
+            chunks.len()
+        );
         // No chunk may exceed the encoded target (small slack for the final
         // entry that triggered the split is not added — chunks stay <= target).
         for c in &chunks {
             let sz: usize = c.iter().map(|e| e.encoded_len() + 2).sum();
-            assert!(
-                sz <= MANIFEST_CHUNK_TARGET_BYTES,
-                "chunk over target: {sz}"
-            );
+            assert!(sz <= MANIFEST_CHUNK_TARGET_BYTES, "chunk over target: {sz}");
         }
         let flat: Vec<_> = chunks.iter().flatten().map(|e| e.index).collect();
         assert_eq!(flat, (0..2_000u32).collect::<Vec<_>>());

@@ -12,6 +12,7 @@ pub mod handshake;
 pub mod identity;
 pub mod model;
 pub mod tlsconn;
+pub mod trust;
 mod workers;
 
 pub use engine::{Engine, EngineConfig};

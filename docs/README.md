@@ -29,6 +29,7 @@ This folder contains the complete v1.0 documentation set (documents 00–14) plu
 | 12 | [`12_BUILD_RELEASE_AND_SIGNING.md`](12_BUILD_RELEASE_AND_SIGNING.md) | Toolchains, build entry points, artifact names/versioning, CI/CD, packaging details, signing/key custody, release process and checklist | Build/release engineering, maintainer | Draft v1.0 — for approval |
 | 13 | [`13_RISKS_AND_DECISIONS.md`](13_RISKS_AND_DECISIONS.md) | Consolidated ADRs (ADR-0001–ADR-0017), locked decision map, risk register R-01–R-30, open product-owner decisions, change log | Everyone | Draft v1.0 — for approval |
 | 14 | [`14_PRIVACY_SECURITY_AND_USER_GUIDE.md`](14_PRIVACY_SECURITY_AND_USER_GUIDE.md) | User guide and troubleshooting; privacy policy; security policy and reporting; credits/licensing/notices | End users, security researchers, legal review | Draft v1.0 — for approval; user-facing policies to be reviewed before public release |
+| — | [`LOCALIZATION.md`](LOCALIZATION.md) | Localization readiness: Android ARB setup, localized strings, remaining hard-coded strings, Hindi plan, desktop localization status | Engineering, localization, QA | Current status note |
 
 Brand pack and tooling:
 

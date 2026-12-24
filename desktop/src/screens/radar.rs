@@ -229,7 +229,11 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 fn info_stat(ui: &mut Ui, label: &str, value: &str) {
     ui::soft_card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(label).font(strong(12.0)).color(TEXT_SECONDARY));
+        ui.label(
+            RichText::new(label)
+                .font(strong(12.0))
+                .color(TEXT_SECONDARY),
+        );
         ui.add_space(2.0);
         ui.add(
             egui::Label::new(

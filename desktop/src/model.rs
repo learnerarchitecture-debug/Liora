@@ -28,6 +28,26 @@ pub struct Snapshot {
     pub radar: Radar,
     pub outgoing: Vec<OutgoingFile>,
     pub outgoing_bytes: u64,
+    /// Locally trusted devices.
+    pub trusted_devices: Vec<TrustedDevice>,
+    /// True when non-trusted offers/joins are blocked.
+    pub trusted_only: bool,
+    /// Trust-store integrity warning (empty store, fail-closed).
+    pub trust_warning: Option<String>,
+    /// Armed trusted-receive state.
+    pub trusted_receive: TrustedReceive,
+    /// True while the active session is attempting to resume.
+    pub reconnecting: bool,
+    /// Milliseconds until the resume grace deadline (when reconnecting).
+    pub reconnect_deadline_ms: u64,
+    /// True after a successful resume until the next state change.
+    pub reconnect_restored: bool,
+    /// Storage layout (`categories` or `single_folder`).
+    pub storage_layout: String,
+    /// True when the last QR/CODE session peer can be trusted (opt-in).
+    pub can_trust_peer: bool,
+    /// Security Center summary.
+    pub security: Security,
 }
 
 impl Snapshot {
@@ -55,7 +75,13 @@ impl Snapshot {
                 | "preparing"
                 | "transferring"
                 | "paused"
+                | "reconnecting"
         )
+    }
+
+    /// True when a trusted device can be reconnected to right now.
+    pub fn has_trusted_devices(&self) -> bool {
+        !self.trusted_devices.is_empty()
     }
 
     pub fn is_terminal(&self) -> bool {
@@ -174,6 +200,55 @@ pub struct Peer {
     pub port: u16,
     pub addresses: Vec<String>,
     pub age_secs: u64,
+    /// True when this peer is advertising armed trusted receive.
+    pub can_trusted_receive: bool,
+}
+
+/// One trusted device (local mirror of the engine view).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TrustedDevice {
+    pub id: String,
+    pub alias: String,
+    pub phrase: String,
+    pub fingerprint: String,
+    pub paired_at_ms: u64,
+    pub last_seen_ms: u64,
+    pub protocol_version: u32,
+}
+
+/// Armed trusted-receive window state.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TrustedReceive {
+    pub armed: bool,
+    pub expires_in_ms: u64,
+    pub port: u16,
+}
+
+/// One in-memory security activity entry.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SecurityActivity {
+    pub at_ms: u64,
+    pub kind: String,
+    pub detail: String,
+}
+
+/// Security Center summary (local mirror).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Security {
+    pub protocol_version: u32,
+    pub suite: String,
+    pub trusted_count: u32,
+    pub trusted_only: bool,
+    pub trust_warning: Option<String>,
+    pub identity_fingerprint: String,
+    pub storage_layout: String,
+    pub download_root: String,
+    pub in_memory_only: bool,
+    pub activity: Vec<SecurityActivity>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

@@ -48,12 +48,12 @@ Future<bool> showLioraConfirm(
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(cancelLabel, style: const TextStyle(color: LioraColors.textSecondary)),
+            child: Text(cancelLabel, style: TextStyle(color: LioraColors.textSecondary)),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: destructive ? LioraColors.rose500 : LioraColors.iris500,
-              foregroundColor: destructive ? LioraColors.white : LioraColors.ink950,
+              foregroundColor: destructive ? LioraColors.white : LioraColors.primaryForeground,
               minimumSize: const Size(48, 44),
               padding: const EdgeInsets.symmetric(horizontal: 18),
             ),

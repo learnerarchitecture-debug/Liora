@@ -51,7 +51,10 @@ impl DeviceIdentity {
     /// Sign the identity-auth message `M` with both keys.
     pub fn sign_identity_auth(&self, t: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), String> {
         let m = liora_crypto::transcript::identity_auth_message(t);
-        let sig = self.secrets.sign(&m).map_err(|e: IdentityError| e.to_string())?;
+        let sig = self
+            .secrets
+            .sign(&m)
+            .map_err(|e: IdentityError| e.to_string())?;
         Ok((sig.ed25519_sig.to_vec(), sig.mldsa65_sig.to_vec()))
     }
 
@@ -62,7 +65,9 @@ impl DeviceIdentity {
         ed_sig: &[u8],
         ml_sig: &[u8],
     ) -> Result<(), String> {
-        if ed_sig.len() != liora_crypto::ED25519_SIG_LEN || ml_sig.len() != liora_crypto::MLDSA65_SIG_LEN {
+        if ed_sig.len() != liora_crypto::ED25519_SIG_LEN
+            || ml_sig.len() != liora_crypto::MLDSA65_SIG_LEN
+        {
             return Err("malformed identity signature".into());
         }
         let mut ed = [0u8; liora_crypto::ED25519_SIG_LEN];

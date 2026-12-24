@@ -4,8 +4,8 @@
 //! `command_json`). Engine failures are converted into `Err(String)` values and
 //! surfaced as in-app banners/toasts; nothing in the UI panics on engine error.
 
-use std::path::{Path, PathBuf};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 
 use liora_core::{Engine, EngineConfig};
 use serde_json::{Value, json};
@@ -46,6 +46,7 @@ impl EngineHandle {
             discovery: true,
             listen_port: 0,
             allow_loopback_join: false,
+            layout: "categories".into(),
         };
         match catch_unwind(AssertUnwindSafe(|| Engine::new(cfg))) {
             Ok(Ok(engine)) => {
@@ -80,14 +81,17 @@ impl EngineHandle {
 
     /// Send one JSON command. Returns the parsed response on `{"ok":true}`.
     pub fn command(&self, cmd: Value) -> Result<Value, String> {
-        let engine = self
-            .inner
-            .as_ref()
-            .ok_or_else(|| self.error.clone().unwrap_or_else(|| "Engine is not running.".into()))?;
+        let engine = self.inner.as_ref().ok_or_else(|| {
+            self.error
+                .clone()
+                .unwrap_or_else(|| "Engine is not running.".into())
+        })?;
         let payload = serde_json::to_string(&cmd).map_err(|e| format!("Invalid command: {e}"))?;
         let raw = match catch_unwind(AssertUnwindSafe(|| engine.command_json(&payload))) {
             Ok(r) => r,
-            Err(_) => return Err("The engine hit an internal error while handling that action.".into()),
+            Err(_) => {
+                return Err("The engine hit an internal error while handling that action.".into());
+            }
         };
         let parsed: Value = serde_json::from_str(&raw)
             .map_err(|_| "The engine returned an unreadable response.".to_string())?;

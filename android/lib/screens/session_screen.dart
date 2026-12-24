@@ -13,7 +13,6 @@ import '../widgets/buttons.dart';
 import '../widgets/cards.dart';
 import '../widgets/feedback.dart';
 import '../widgets/indicators.dart';
-import '../widgets/liora_logo.dart';
 
 /// Route helper used by the home screen's active-session card.
 Route<void> SessionRoute() => MaterialPageRoute<void>(
@@ -118,6 +117,8 @@ class _SessionScreenState extends State<SessionScreen> {
         return snap.localRole == 'sender' ? 'Sending' : 'Receiving';
       case 'paused':
         return 'Paused';
+      case 'reconnecting':
+        return 'Reconnecting';
       case 'completed':
         return 'Completed';
       case 'declined':
@@ -145,6 +146,11 @@ class _SessionScreenState extends State<SessionScreen> {
       case 'transferring':
       case 'paused':
         return peer == null ? 'Direct · Encrypted' : 'With $peer · Direct · Encrypted';
+      case 'reconnecting':
+        final secs = (snap.reconnectDeadlineMs / 1000).ceil();
+        return secs > 0
+            ? 'Connection dropped — resuming, up to ${secs}s left'
+            : 'Connection dropped — trying to resume';
       default:
         return 'Securing a direct encrypted channel';
     }
@@ -160,15 +166,56 @@ class _Body extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (snap.isOffer) return _OfferBody(snap: snap, engine: engine, run: run);
-    if (snap.isManifestReview) {
-      return _ManifestReviewBody(snap: snap, engine: engine, run: run);
+    final Widget main;
+    if (snap.isOffer) {
+      main = _OfferBody(snap: snap, engine: engine, run: run);
+    } else if (snap.isManifestReview) {
+      main = _ManifestReviewBody(snap: snap, engine: engine, run: run);
+    } else if (snap.isTransferring || snap.isPaused || snap.isReconnectingPhase) {
+      main = _TransferBody(snap: snap, engine: engine, run: run);
+    } else if (snap.isTerminal) {
+      main = _ResultBody(snap: snap, engine: engine, run: run);
+    } else {
+      main = _ConnectingBody(snap: snap, engine: engine, run: run);
     }
-    if (snap.isTransferring || snap.isPaused) {
-      return _TransferBody(snap: snap, engine: engine, run: run);
-    }
-    if (snap.isTerminal) return _ResultBody(snap: snap, engine: engine, run: run);
-    return _ConnectingBody(snap: snap, engine: engine, run: run);
+    if (!snap.canTrustPeer || snap.isTerminal) return main;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        main,
+        const SizedBox(height: 16),
+        LioraCard(
+          padding: const EdgeInsets.all(14),
+          borderColor: LioraColors.ion400.withValues(alpha: 0.3),
+          child: Row(
+            children: <Widget>[
+              const FileGlyph(icon: Icons.verified_user_outlined, color: LioraColors.ion400, size: 40),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('Trust this device?', style: LioraText.label.copyWith(fontSize: 14.5)),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Save its public key so it can reconnect later without a code. Revoke it any time in Trusted.',
+                      style: LioraText.caption.copyWith(height: 1.35),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SurfaceButton(
+                label: 'Trust',
+                expand: false,
+                height: 42,
+                onPressed: () => run((e) => e.trustPeer()),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -502,11 +549,32 @@ class _TransferBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final progress = snap.progress;
-    final paused = snap.isPaused;
+    final reconnecting = snap.isReconnectingPhase || snap.isReconnecting;
+    final paused = snap.isPaused && !reconnecting;
     final fraction = progress?.fraction ?? 0.0;
+    final secs = (snap.reconnectDeadlineMs / 1000).ceil();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (reconnecting) ...<Widget>[
+          const SizedBox(height: 6),
+          InfoCard(
+            icon: Icons.sync_rounded,
+            title: 'Connection dropped — reconnecting',
+            message: secs > 0
+                ? 'Trying to resume where it left off. Keep both devices on the same Wi-Fi or hotspot. Up to ${secs}s left.'
+                : 'Trying to resume where it left off. Keep both devices on the same Wi-Fi or hotspot.',
+            color: LioraColors.sky400,
+          ),
+        ] else if (snap.reconnectRestored) ...<Widget>[
+          const SizedBox(height: 6),
+          const InfoCard(
+            icon: Icons.task_alt_rounded,
+            title: 'Connection restored',
+            message: 'The transfer resumed where it left off. Already-verified files are not sent again.',
+            color: LioraColors.ion400,
+          ),
+        ],
         const SizedBox(height: 10),
         Center(
           child: Text(
@@ -515,12 +583,12 @@ class _TransferBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
-        BeamProgressBar(value: fraction, active: !paused),
+        BeamProgressBar(value: fraction, active: !paused && !reconnecting),
         const SizedBox(height: 14),
         Center(
           child: Text(
             progress == null
-                ? 'Starting…'
+                ? (reconnecting ? 'Waiting for the connection…' : 'Starting…')
                 : '${formatBytes(progress.doneBytes)} of ${formatBytes(progress.totalBytes)}'
                     ' · ${formatSpeed(progress.bytesPerSec)}',
             style: LioraText.body,
@@ -538,9 +606,13 @@ class _TransferBody extends StatelessWidget {
         const SizedBox(height: 8),
         Center(
           child: Pill(
-            label: paused ? 'Paused' : 'Transferring',
-            icon: paused ? Icons.pause_circle_outline_rounded : Icons.bolt_rounded,
-            color: paused ? LioraColors.solar400 : LioraColors.ion400,
+            label: reconnecting ? 'Reconnecting' : (paused ? 'Paused' : 'Transferring'),
+            icon: reconnecting
+                ? Icons.sync_rounded
+                : (paused ? Icons.pause_circle_outline_rounded : Icons.bolt_rounded),
+            color: reconnecting
+                ? LioraColors.sky400
+                : (paused ? LioraColors.solar400 : LioraColors.ion400),
             dense: true,
           ),
         ),
@@ -551,7 +623,7 @@ class _TransferBody extends StatelessWidget {
             icon: Icons.play_arrow_rounded,
             onPressed: () => run((e) => e.resumeTransfer()),
           )
-        else
+        else if (!reconnecting)
           SurfaceButton(
             label: 'Pause',
             icon: Icons.pause_rounded,

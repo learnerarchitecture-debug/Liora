@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Liora
+GenericName=Private LAN File Transfer
+Comment=Direct, end-to-end encrypted file transfer on your local network
+Exec=liora-desktop
+Icon=liora
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=transfer;lan;nearby;encrypted;offline;airdrop;
+StartupNotify=true
+StartupWMClass=com.ayushgupta.liora

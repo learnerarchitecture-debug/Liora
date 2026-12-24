@@ -200,9 +200,9 @@ pub fn classify_extension(name: &str) -> (Option<Category>, u32, &'static str) {
         // NB: `.bin`/`.dat` are deliberately NOT here — doc 08 §4.2 routes
         // unknown/generic binaries to `Other` (never auto-opened). Real
         // executables are still caught by content sniff (PE/ELF/Mach-O).
-        "exe" | "dll" | "so" | "dylib" | "com" | "scr" | "cpl" | "sys" | "class"
-        | "jar" | "war" | "apk" | "aab" | "msi" | "msp" | "msix" | "appx" | "deb" | "rpm"
-        | "pkg" | "app" | "run" | "appimage" => {
+        "exe" | "dll" | "so" | "dylib" | "com" | "scr" | "cpl" | "sys" | "class" | "jar"
+        | "war" | "apk" | "aab" | "msi" | "msp" | "msix" | "appx" | "deb" | "rpm" | "pkg"
+        | "app" | "run" | "appimage" => {
             let flags = if matches!(
                 e.as_str(),
                 "msi" | "msp" | "msix" | "appx" | "apk" | "aab" | "deb" | "rpm" | "pkg"

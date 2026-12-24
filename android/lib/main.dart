@@ -2,26 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'engine/engine_controller.dart';
 import 'engine/engine_scope.dart';
+import 'l10n/gen/app_localizations.dart';
 import 'platform/shared_inbox.dart';
 import 'screens/home_screen.dart';
 import 'screens/send_screen.dart';
 import 'theme/liora_theme.dart';
+import 'theme/liora_tokens.g.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Dark, edge-to-edge chrome to match the Liora ink theme.
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      statusBarBrightness: Brightness.dark,
-      systemNavigationBarColor: Color(0xFF070A14),
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-  );
+  _applySystemChrome(Brightness.dark);
   final controller = EngineController();
   runApp(LioraApp(controller: controller));
   // Load preferences + start the native engine in the background; the
@@ -29,21 +23,114 @@ void main() {
   controller.init();
 }
 
-class LioraApp extends StatelessWidget {
+void _applySystemChrome(Brightness brightness) {
+  final light = brightness == Brightness.light;
+  SystemChrome.setSystemUIOverlayStyle(
+    SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+      statusBarBrightness: light ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor: light ? const Color(0xFFF3F5FB) : const Color(0xFF070A14),
+      systemNavigationBarIconBrightness: light ? Brightness.dark : Brightness.light,
+    ),
+  );
+}
+
+class LioraApp extends StatefulWidget {
   const LioraApp({super.key, required this.controller});
 
   final EngineController controller;
 
   @override
+  State<LioraApp> createState() => _LioraAppState();
+}
+
+class _LioraAppState extends State<LioraApp> with WidgetsBindingObserver {
+  Brightness _platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+  String _themeMode = 'system';
+  bool _reducedMotion = false;
+  String _language = 'en';
+
+  EngineController get _controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onControllerChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    setState(() {
+      _platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    });
+  }
+
+  void _onControllerChanged() {
+    final mode = _controller.themeMode;
+    final motion = _controller.reducedMotion;
+    final language = _controller.language;
+    if (mode == _themeMode && motion == _reducedMotion && language == _language) return;
+    _themeMode = mode;
+    _reducedMotion = motion;
+    _language = language;
+    if (mounted) setState(() {});
+  }
+
+  Brightness get _resolvedBrightness {
+    switch (_controller.themeMode) {
+      case 'light':
+        return Brightness.light;
+      case 'dark':
+        return Brightness.dark;
+      default:
+        return _platformBrightness;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final brightness = _resolvedBrightness;
+    // Shared widgets read the active palette from LioraColors; set it before
+    // building the Material theme and screens.
+    LioraColors.applyBrightness(brightness);
+    _applySystemChrome(brightness);
+    final theme = buildLioraTheme(brightness: brightness);
+    final requested = Locale(_controller.language);
+    final locale = AppLocalizations.supportedLocales.any((l) => l.languageCode == requested.languageCode)
+        ? requested
+        : const Locale('en');
     return EngineScope(
-      controller: controller,
+      controller: _controller,
       child: MaterialApp(
-        title: 'Liora',
+        onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
         debugShowCheckedModeBanner: false,
-        theme: buildLioraTheme(),
-        darkTheme: buildLioraTheme(),
-        themeMode: ThemeMode.dark,
+        theme: theme,
+        darkTheme: theme,
+        themeMode: brightness == Brightness.light ? ThemeMode.light : ThemeMode.dark,
+        locale: locale,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        builder: (context, child) {
+          final data = MediaQuery.of(context);
+          return MediaQuery(
+            data: _controller.reducedMotion ? data.copyWith(disableAnimations: true) : data,
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
         home: const _ShareGate(child: HomeScreen()),
       ),
     );

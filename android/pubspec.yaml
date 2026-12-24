@@ -10,11 +10,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   cupertino_icons: ^1.0.8
   # Streaming SHA-256 verification of downloaded update APKs (fail-closed).
   crypto: ^3.0.8
   ffi: ^2.2.0
   file_picker: ^13.6.3
+  intl: ^0.20.3
   mobile_scanner: ^7.5.1
   path_provider: ^2.1.7
   qr_flutter: ^4.1.0
@@ -26,6 +29,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  generate: true
 
   assets:
     - assets/brand/

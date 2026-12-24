@@ -19,8 +19,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux-package:
+    name: Build Linux packages (x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev \
+            libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev libegl1-mesa-dev rpm
+      - name: Build desktop release binary (Linux)
+        working-directory: desktop
+        run: cargo build --release --locked -p liora-desktop
+      - name: Tests
+        working-directory: desktop
+        run: cargo test --release --locked -p liora-desktop
+      - name: Fetch appimagetool (extracted; no FUSE needed)
+        run: |
+          curl -fsSL -o appimagetool \
+            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ./appimagetool --appimage-extract
+          echo "APPTIMAGETOOL=$PWD/squashfs-root/AppRun" >> "$GITHUB_ENV"
+      - name: Package Linux artifacts (AppImage, .deb, .rpm)
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          bash desktop/installer/linux/build-linux-packages.sh "$v" amd64 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liora-linux-x86_64
+          path: |
+            dist/Liora-*.AppImage
+            dist/liora_*.deb
+            dist/liora-*.rpm
+          if-no-files-found: error
+
   release:
     name: Build, sign and draft release
+    needs: linux-package
     runs-on: windows-latest
     shell: pwsh
     env:
@@ -148,6 +190,12 @@ jobs:
           pwsh -NoProfile -File ci/sign-windows.ps1 -Files $installer.FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Download Linux release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: liora-linux-x86_64
+          path: dist
+
       - name: SBOM, checksums and release notes
         shell: pwsh
         run: |
@@ -166,6 +214,9 @@ jobs:
           $assets = @(
             (Get-ChildItem dist -Filter 'Liora-Setup-*.exe').FullName,
             (Get-ChildItem dist -Filter 'Liora-*-universal.apk').FullName,
+            (Get-ChildItem dist -Filter 'Liora-*.AppImage').FullName,
+            (Get-ChildItem dist -Filter 'liora_*.deb').FullName,
+            (Get-ChildItem dist -Filter 'liora-*.rpm').FullName,
             (Join-Path (Get-Location) 'dist/SHA256SUMS'),
             (Join-Path (Get-Location) 'dist/liora-sbom.cdx.json')
           )

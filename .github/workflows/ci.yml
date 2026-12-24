@@ -59,6 +59,32 @@ jobs:
           path: desktop/target/release/liora-desktop.exe
           if-no-files-found: error
 
+  desktop-linux:
+    name: Linux desktop (tests + package smoke)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev \
+            libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev libegl1-mesa-dev rpm
+      - name: Tests
+        run: cargo test --release --locked -p liora-desktop
+      - name: Build release binary
+        run: cargo build --release --locked -p liora-desktop
+      - name: Linux packaging smoke test (.deb + .rpm)
+        working-directory: .
+        run: bash desktop/installer/linux/build-linux-packages.sh 0.0.0 amd64 dist
+
   android:
     name: Android (analyze + tests)
     runs-on: ubuntu-latest

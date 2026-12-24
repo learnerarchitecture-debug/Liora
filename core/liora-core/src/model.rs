@@ -1,4 +1,4 @@
-//! Serializable view models shared with the FFI and UI layers.
+﻿//! Serializable view models shared with the FFI and UI layers.
 
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +163,75 @@ pub struct PeerView {
     pub addresses: Vec<String>,
     /// Seconds since last response.
     pub age_secs: u64,
+    /// True when this peer is advertising armed trusted receive
+    /// (`role=receiving`, `offer=0`, `CAP_TRUSTED_RECONNECT`).
+    pub can_trusted_receive: bool,
+}
+
+/// One trusted device shown in the Trusted screen and Security Center.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TrustedDeviceView {
+    /// Stable entry id (hex bundle hash).
+    pub id: String,
+    /// User-chosen/suggested display alias.
+    pub alias: String,
+    /// Verification phrase captured at pairing time.
+    pub phrase: String,
+    /// Short fingerprint of the hybrid public identity.
+    pub fingerprint: String,
+    /// First-trusted date (Unix ms).
+    pub paired_at_ms: u64,
+    /// Last successful trusted use (Unix ms).
+    pub last_seen_ms: u64,
+    /// Last-known protocol version.
+    pub protocol_version: u32,
+}
+
+/// Armed trusted-receive window state.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TrustedReceiveView {
+    /// True while this device accepts TRUSTED reconnects from stored entries.
+    pub armed: bool,
+    /// Milliseconds remaining in the arming window.
+    pub expires_in_ms: u64,
+    /// Control listener port while armed.
+    pub port: u16,
+}
+
+/// One in-memory session security activity entry (never persisted).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SecurityActivityView {
+    /// Unix milliseconds when the event occurred.
+    pub at_ms: u64,
+    /// Short event kind (`pairing`, `transfer`, `trust`, `session`, ...).
+    pub kind: String,
+    /// Generic, user-safe description (no file names or paths).
+    pub detail: String,
+}
+
+/// Security Center summary.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SecurityView {
+    /// Protocol version label (`liora/1`).
+    pub protocol_version: u32,
+    /// Cryptographic profile summary.
+    pub suite: String,
+    /// Number of locally trusted devices.
+    pub trusted_count: u32,
+    /// True when trusted-only mode is active.
+    pub trusted_only: bool,
+    /// Trust-store integrity warning, when the store was reset.
+    pub trust_warning: Option<String>,
+    /// Short fingerprint of this device's hybrid public identity.
+    pub identity_fingerprint: String,
+    /// Storage layout (`categories` or `single_folder`).
+    pub storage_layout: String,
+    /// Effective receiver root.
+    pub download_root: String,
+    /// True when session keys/tickets/grants/activity live only in memory.
+    pub in_memory_only: bool,
+    /// Recent in-memory session activity (newest first, capped).
+    pub activity: Vec<SecurityActivityView>,
 }
 
 /// One LAN Radar host.
@@ -200,7 +269,8 @@ pub struct RadarView {
 pub struct Snapshot {
     /// Machine phase: `idle`, `offer`, `connecting`, `awaiting_manifest`,
     /// `manifest_review`, `waiting_accept`, `preparing`, `transferring`,
-    /// `paused`, `completed`, `declined`, `cancelled`, `failed`.
+    /// `paused`, `reconnecting`, `completed`, `declined`, `cancelled`,
+    /// `failed`.
     pub phase: String,
     /// Local device alias.
     pub local_alias: String,
@@ -238,4 +308,24 @@ pub struct Snapshot {
     pub outgoing: Vec<OutgoingFileView>,
     /// Total bytes of outgoing files.
     pub outgoing_bytes: u64,
+    /// Locally trusted devices.
+    pub trusted_devices: Vec<TrustedDeviceView>,
+    /// True when non-trusted offers/joins are blocked.
+    pub trusted_only: bool,
+    /// Trust-store integrity warning (empty store, fail-closed).
+    pub trust_warning: Option<String>,
+    /// Armed trusted-receive state.
+    pub trusted_receive: TrustedReceiveView,
+    /// True while the active session is attempting to resume.
+    pub reconnecting: bool,
+    /// Milliseconds until the resume grace deadline (when reconnecting).
+    pub reconnect_deadline_ms: u64,
+    /// True after a successful resume until the next state change.
+    pub reconnect_restored: bool,
+    /// Storage layout (`categories` or `single_folder`).
+    pub storage_layout: String,
+    /// True when the last QR/CODE session peer can be trusted (opt-in).
+    pub can_trust_peer: bool,
+    /// Security Center summary.
+    pub security: SecurityView,
 }

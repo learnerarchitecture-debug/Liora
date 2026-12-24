@@ -293,6 +293,7 @@ class PeerInfo {
     required this.port,
     required this.addresses,
     required this.ageSecs,
+    this.canTrustedReceive = false,
   });
 
   final String id;
@@ -305,6 +306,9 @@ class PeerInfo {
   final List<String> addresses;
   final int ageSecs;
 
+  /// True when this peer is advertising armed trusted receive.
+  final bool canTrustedReceive;
+
   factory PeerInfo.fromJson(Map<String, dynamic> json) => PeerInfo(
         id: jsonString(json['id']),
         name: jsonString(json['name']),
@@ -315,6 +319,120 @@ class PeerInfo {
         port: jsonInt(json['port']),
         addresses: jsonStringList(json['addresses']),
         ageSecs: jsonInt(json['age_secs']),
+        canTrustedReceive: jsonBool(json['can_trusted_receive']),
+      );
+}
+
+/// One locally trusted device.
+class TrustedDevice {
+  const TrustedDevice({
+    required this.id,
+    required this.alias,
+    required this.phrase,
+    required this.fingerprint,
+    required this.pairedAtMs,
+    required this.lastSeenMs,
+    required this.protocolVersion,
+  });
+
+  final String id;
+  final String alias;
+  final String phrase;
+  final String fingerprint;
+  final int pairedAtMs;
+  final int lastSeenMs;
+  final int protocolVersion;
+
+  factory TrustedDevice.fromJson(Map<String, dynamic> json) => TrustedDevice(
+        id: jsonString(json['id']),
+        alias: jsonString(json['alias']),
+        phrase: jsonString(json['phrase']),
+        fingerprint: jsonString(json['fingerprint']),
+        pairedAtMs: jsonInt(json['paired_at_ms']),
+        lastSeenMs: jsonInt(json['last_seen_ms']),
+        protocolVersion: jsonInt(json['protocol_version']),
+      );
+}
+
+/// Armed trusted-receive window state.
+class TrustedReceive {
+  const TrustedReceive({
+    this.armed = false,
+    this.expiresInMs = 0,
+    this.port = 0,
+  });
+
+  final bool armed;
+  final int expiresInMs;
+  final int port;
+
+  factory TrustedReceive.fromJson(Map<String, dynamic> json) => TrustedReceive(
+        armed: jsonBool(json['armed']),
+        expiresInMs: jsonInt(json['expires_in_ms']),
+        port: jsonInt(json['port']),
+      );
+}
+
+/// One in-memory security activity entry.
+class SecurityActivity {
+  const SecurityActivity({
+    required this.atMs,
+    required this.kind,
+    required this.detail,
+  });
+
+  final int atMs;
+  final String kind;
+  final String detail;
+
+  factory SecurityActivity.fromJson(Map<String, dynamic> json) => SecurityActivity(
+        atMs: jsonInt(json['at_ms']),
+        kind: jsonString(json['kind']),
+        detail: jsonString(json['detail']),
+      );
+}
+
+/// Security Center summary.
+class SecurityInfo {
+  const SecurityInfo({
+    this.protocolVersion = 0,
+    this.suite = '',
+    this.trustedCount = 0,
+    this.trustedOnly = false,
+    this.trustWarning,
+    this.identityFingerprint = '',
+    this.storageLayout = 'categories',
+    this.downloadRoot = '',
+    this.inMemoryOnly = true,
+    this.activity = const <SecurityActivity>[],
+  });
+
+  final int protocolVersion;
+  final String suite;
+  final int trustedCount;
+  final bool trustedOnly;
+  final String? trustWarning;
+  final String identityFingerprint;
+  final String storageLayout;
+  final String downloadRoot;
+  final bool inMemoryOnly;
+  final List<SecurityActivity> activity;
+
+  factory SecurityInfo.fromJson(Map<String, dynamic> json) => SecurityInfo(
+        protocolVersion: jsonInt(json['protocol_version']),
+        suite: jsonString(json['suite']),
+        trustedCount: jsonInt(json['trusted_count']),
+        trustedOnly: jsonBool(json['trusted_only']),
+        trustWarning: jsonStringOrNull(json['trust_warning']),
+        identityFingerprint: jsonString(json['identity_fingerprint']),
+        storageLayout: jsonString(json['storage_layout'], 'categories'),
+        downloadRoot: jsonString(json['download_root']),
+        inMemoryOnly: jsonBool(json['in_memory_only'], true),
+        activity: jsonList(json['activity'])
+            .map(jsonMap)
+            .whereType<Map<String, dynamic>>()
+            .map(SecurityActivity.fromJson)
+            .toList(growable: false),
       );
 }
 
@@ -406,6 +524,16 @@ class LioraSnapshot {
     required this.radar,
     required this.outgoing,
     required this.outgoingBytes,
+    this.trustedDevices = const <TrustedDevice>[],
+    this.trustedOnly = false,
+    this.trustWarning,
+    this.trustedReceive = const TrustedReceive(),
+    this.reconnecting = false,
+    this.reconnectDeadlineMs = 0,
+    this.reconnectRestored = false,
+    this.storageLayout = 'categories',
+    this.canTrustPeer = false,
+    this.security = const SecurityInfo(),
   });
 
   final String phase;
@@ -427,6 +555,21 @@ class LioraSnapshot {
   final RadarInfo radar;
   final List<OutgoingFile> outgoing;
   final int outgoingBytes;
+  final List<TrustedDevice> trustedDevices;
+  final bool trustedOnly;
+  final String? trustWarning;
+  final TrustedReceive trustedReceive;
+  final bool reconnecting;
+  final int reconnectDeadlineMs;
+  final bool reconnectRestored;
+  final String storageLayout; // "categories" | "single_folder"
+  final bool canTrustPeer;
+  final SecurityInfo security;
+
+  bool get hasTrustedDevices => trustedDevices.isNotEmpty;
+  bool get isReconnecting => reconnecting || phase == 'reconnecting';
+  bool get isActiveSession => !isIdle && !isTerminal;
+  bool get isSingleFolder => storageLayout == 'single_folder';
 
   factory LioraSnapshot.empty({String localAlias = 'Android', String downloadRoot = ''}) => LioraSnapshot(
         phase: 'idle',
@@ -502,6 +645,22 @@ class LioraSnapshot {
           .map(OutgoingFile.fromJson)
           .toList(growable: false),
       outgoingBytes: jsonInt(json['outgoing_bytes']),
+      trustedDevices: jsonList(json['trusted_devices'])
+          .map(jsonMap)
+          .whereType<Map<String, dynamic>>()
+          .map(TrustedDevice.fromJson)
+          .toList(growable: false),
+      trustedOnly: jsonBool(json['trusted_only']),
+      trustWarning: jsonStringOrNull(json['trust_warning']),
+      trustedReceive: TrustedReceive.fromJson(jsonMap(json['trusted_receive']) ?? const <String, dynamic>{}),
+      reconnecting: jsonBool(json['reconnecting']),
+      reconnectDeadlineMs: jsonInt(json['reconnect_deadline_ms']),
+      reconnectRestored: jsonBool(json['reconnect_restored']),
+      storageLayout: jsonString(json['storage_layout'], 'categories').isEmpty
+          ? 'categories'
+          : jsonString(json['storage_layout'], 'categories'),
+      canTrustPeer: jsonBool(json['can_trust_peer']),
+      security: SecurityInfo.fromJson(jsonMap(json['security']) ?? const <String, dynamic>{}),
     );
   }
 
@@ -509,6 +668,7 @@ class LioraSnapshot {
   bool get isOffer => phase == 'offer';
   bool get isConnecting =>
       phase == 'connecting' || phase == 'selecting' || phase == 'awaiting_manifest' || phase == 'preparing';
+  bool get isReconnectingPhase => phase == 'reconnecting';
   bool get isManifestReview => phase == 'manifest_review';
   bool get isWaitingAccept => phase == 'waiting_accept';
   bool get isTransferring => phase == 'transferring';

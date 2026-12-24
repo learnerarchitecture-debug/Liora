@@ -509,14 +509,7 @@ fn netlink_neigh_hosts() -> Vec<Ipv4Addr> {
     let mut out = Vec::new();
     let mut buf = [0u8; 8192];
     'dump: loop {
-        let n = unsafe {
-            libc::recv(
-                fd,
-                buf.as_mut_ptr() as *mut libc::c_void,
-                buf.len(),
-                0,
-            )
-        };
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
         if n <= 0 {
             break;
         }
@@ -545,8 +538,7 @@ fn netlink_neigh_hosts() -> Vec<Ipv4Addr> {
                     while attr + 4 <= end {
                         let alen =
                             u16::from_ne_bytes(buf[attr..attr + 2].try_into().unwrap()) as usize;
-                        let atype =
-                            u16::from_ne_bytes(buf[attr + 2..attr + 4].try_into().unwrap());
+                        let atype = u16::from_ne_bytes(buf[attr + 2..attr + 4].try_into().unwrap());
                         if alen < 4 || attr + alen > end {
                             break;
                         }

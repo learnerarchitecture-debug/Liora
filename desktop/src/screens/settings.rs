@@ -118,6 +118,132 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 ui.add_space(8.0);
                 let download_root_buf = app.engine.download_root.clone();
                 path_row(app, ui, "Download folder", &download_root, &download_root_buf);
+
+                ui.add_space(12.0);
+                ui::field_caption(ui, "Save layout");
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Category folders group files by type. Single folder saves everything under one root you pick, with the same category subfolders and no extra Liora level.",
+                        )
+                        .font(body(12.5))
+                        .color(TEXT_SECONDARY),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(6.0);
+                let mut layout = app.snap.storage_layout.clone();
+                let mut changed = false;
+                ui.horizontal(|ui| {
+                    if ui
+                        .radio_value(&mut layout, "categories".to_string(), "Category folders")
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .radio_value(&mut layout, "single_folder".to_string(), "Single folder")
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+                if changed && layout != app.snap.storage_layout {
+                    app.set_storage_layout(&layout, None);
+                }
+                ui.add_space(6.0);
+                if ui::button(ui, "Choose save folder…", ui::ButtonKind::Secondary) {
+                    app.choose_storage_root();
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Current root: {download_root}"))
+                        .font(body(12.0))
+                        .color(TEXT_DIM),
+                );
+            });
+
+            ui.add_space(14.0);
+
+            // ---- Appearance ---------------------------------------------
+            ui::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    ui::paint_icon(ui.painter(), Icon::Settings, rect, IRIS_HOVER);
+                    ui::section_title(ui, "Appearance");
+                });
+                ui.add_space(6.0);
+                ui::field_caption(ui, "Theme");
+                let mut theme = app.prefs.theme_mode.clone();
+                let mut theme_changed = false;
+                ui.horizontal(|ui| {
+                    if ui.radio_value(&mut theme, "system".to_string(), "System").changed() {
+                        theme_changed = true;
+                    }
+                    if ui.radio_value(&mut theme, "light".to_string(), "Light").changed() {
+                        theme_changed = true;
+                    }
+                    if ui.radio_value(&mut theme, "dark".to_string(), "Dark").changed() {
+                        theme_changed = true;
+                    }
+                });
+                if theme_changed {
+                    let mode = match theme.as_str() {
+                        "light" => ThemeMode::Light,
+                        "dark" => ThemeMode::Dark,
+                        _ => ThemeMode::System,
+                    };
+                    app.set_theme_mode(ui.ctx(), mode);
+                }
+                ui.add_space(6.0);
+                let mut reduced = app.prefs.reduced_motion;
+                if ui
+                    .checkbox(
+                        &mut reduced,
+                        RichText::new("Reduce motion (calmer transitions)")
+                            .font(body(13.5))
+                            .color(TEXT),
+                    )
+                    .changed()
+                {
+                    app.prefs.reduced_motion = reduced;
+                    app.save_prefs();
+                }
+            });
+
+            ui.add_space(14.0);
+
+            // ---- Language -------------------------------------------------
+            ui::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    ui::paint_icon(ui.painter(), Icon::Settings, rect, IRIS_HOVER);
+                    ui::section_title(ui, "Language");
+                });
+                ui.add_space(6.0);
+                let mut lang = app.ui_language.clone();
+                ui.horizontal(|ui| {
+                    if ui.radio_value(&mut lang, "en".to_string(), "English").changed() {
+                        app.ui_language = lang.clone();
+                        app.prefs.language = lang;
+                        app.save_prefs();
+                    }
+                    ui.label(
+                        RichText::new("(Hindi — coming after v1.0)")
+                            .font(body(12.5))
+                            .color(TEXT_DIM),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "The interface is built for localization: strings are centralized and numbers/dates are formatted per locale. English ships in v1.0.",
+                    )
+                    .font(body(12.0))
+                    .color(TEXT_DIM),
+                );
             });
 
             ui.add_space(14.0);
@@ -371,10 +497,7 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
             });
         }
         UpdateStatus::Available { release, asset } => {
-            let digest_ok = asset
-                .as_ref()
-                .and_then(|a| a.digest_hex())
-                .is_some();
+            let digest_ok = asset.as_ref().and_then(|a| a.digest_hex()).is_some();
             ui.label(
                 RichText::new(format!("Liora v{} is available", release.version))
                     .font(strong(15.0))
@@ -392,16 +515,18 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
                 ui.add_space(6.0);
                 ui::soft_card(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(ui::clean_text(&release.notes))
-                                    .font(body(12.5))
-                                    .color(TEXT_SECONDARY),
-                            )
-                            .wrap(),
-                        );
-                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(140.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(ui::clean_text(&release.notes))
+                                        .font(body(12.5))
+                                        .color(TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                        });
                 });
             }
             ui.add_space(8.0);
@@ -469,11 +594,9 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
             );
             ui.add_space(4.0);
             let detail = match total {
-                Some(t) if t > 0 => format!(
-                    "{} of {}",
-                    ui::format_bytes(received),
-                    ui::format_bytes(t)
-                ),
+                Some(t) if t > 0 => {
+                    format!("{} of {}", ui::format_bytes(received), ui::format_bytes(t))
+                }
                 _ => format!("{} downloaded", ui::format_bytes(received)),
             };
             ui.label(
@@ -572,13 +695,9 @@ fn path_row(app: &mut LioraApp, ui: &mut Ui, label: &str, path: &str, path_buf: 
             });
         });
         ui.add(
-            egui::Label::new(
-                RichText::new(path)
-                    .font(mono(12.5))
-                    .color(TEXT),
-            )
-            .wrap()
-            .selectable(true),
+            egui::Label::new(RichText::new(path).font(mono(12.5)).color(TEXT))
+                .wrap()
+                .selectable(true),
         );
     });
     let _ = Sense::hover();

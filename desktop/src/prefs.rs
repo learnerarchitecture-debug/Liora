@@ -19,6 +19,33 @@ pub struct UiPrefs {
     pub auto_open_folder: bool,
     /// Start Liora when the user signs in (off by default).
     pub launch_at_login: bool,
+    /// Appearance theme: `"system"` (default), `"light"`, or `"dark"`.
+    pub theme_mode: String,
+    /// Reduce motion (default: follow the OS / off).
+    pub reduced_motion: bool,
+    /// UI language tag (English ships in v1.0; `"en"` default).
+    pub language: String,
+}
+
+impl UiPrefs {
+    /// Resolved theme mode, tolerating unknown/missing values.
+    pub fn theme(&self) -> ThemeMode {
+        match self.theme_mode.as_str() {
+            "light" => ThemeMode::Light,
+            "dark" => ThemeMode::Dark,
+            _ => ThemeMode::System,
+        }
+    }
+}
+
+/// User-selected appearance theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    /// Follow the OS theme.
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 impl UiPrefs {
@@ -55,7 +82,9 @@ pub fn apply_launch_at_login(enabled: bool) -> Result<(), String> {
                 .map_err(|e| format!("Couldn't locate the Liora executable: {e}"))?;
             let quoted = format!("\"{}\"", exe.display());
             let output = std::process::Command::new("reg.exe")
-                .args(["add", key, "/v", "Liora", "/t", "REG_SZ", "/d", &quoted, "/f"])
+                .args([
+                    "add", key, "/v", "Liora", "/t", "REG_SZ", "/d", &quoted, "/f",
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| format!("Couldn't update the startup entry: {e}"))?;
@@ -112,5 +141,91 @@ pub fn apply_launch_at_login(enabled: bool) -> Result<(), String> {
                 Err(e) => Err(format!("Couldn't remove the autostart entry: {e}")),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("liora-prefs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn defaults_are_off_and_system_theme() {
+        let prefs = UiPrefs::default();
+        assert!(!prefs.auto_open_folder);
+        assert!(!prefs.launch_at_login);
+        assert!(!prefs.reduced_motion);
+        assert_eq!(prefs.theme_mode, "");
+        assert_eq!(prefs.theme(), ThemeMode::System);
+        assert_eq!(prefs.language, "");
+    }
+
+    #[test]
+    fn save_and_load_round_trips_all_fields() {
+        let dir = temp_dir("roundtrip");
+        let prefs = UiPrefs {
+            auto_open_folder: true,
+            launch_at_login: true,
+            theme_mode: "light".into(),
+            reduced_motion: true,
+            language: "en".into(),
+        };
+        prefs.save(&dir);
+        let loaded = UiPrefs::load(&dir);
+        assert!(loaded.auto_open_folder);
+        assert!(loaded.launch_at_login);
+        assert!(loaded.reduced_motion);
+        assert_eq!(loaded.theme_mode, "light");
+        assert_eq!(loaded.theme(), ThemeMode::Light);
+        assert_eq!(loaded.language, "en");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_mode_parsing_is_tolerant() {
+        let mut prefs = UiPrefs {
+            theme_mode: "dark".into(),
+            ..Default::default()
+        };
+        assert_eq!(prefs.theme(), ThemeMode::Dark);
+        prefs.theme_mode = "light".into();
+        assert_eq!(prefs.theme(), ThemeMode::Light);
+        prefs.theme_mode = "system".into();
+        assert_eq!(prefs.theme(), ThemeMode::System);
+        prefs.theme_mode = "solarized".into();
+        assert_eq!(prefs.theme(), ThemeMode::System);
+    }
+
+    #[test]
+    fn missing_or_corrupt_prefs_fall_back_to_defaults() {
+        let dir = temp_dir("corrupt");
+        // Missing file.
+        let loaded = UiPrefs::load(&dir);
+        assert!(!loaded.auto_open_folder);
+        assert_eq!(loaded.theme(), ThemeMode::System);
+        // Corrupt JSON.
+        std::fs::write(dir.join("ui_prefs.json"), b"{not json").unwrap();
+        let loaded = UiPrefs::load(&dir);
+        assert!(!loaded.auto_open_folder);
+        assert_eq!(loaded.theme(), ThemeMode::System);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn older_prefs_without_new_fields_load_with_defaults() {
+        let dir = temp_dir("partial");
+        std::fs::write(dir.join("ui_prefs.json"), br#"{"auto_open_folder": true}"#).unwrap();
+        let loaded = UiPrefs::load(&dir);
+        assert!(loaded.auto_open_folder);
+        assert!(!loaded.reduced_motion);
+        assert_eq!(loaded.theme(), ThemeMode::System);
+        assert_eq!(loaded.language, "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

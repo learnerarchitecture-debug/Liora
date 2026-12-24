@@ -110,12 +110,62 @@ pub fn is_excluded_interface_name(name: &str) -> bool {
         return true;
     }
     const PREFIX_EXCLUDED: &[&str] = &[
-        "tun", "tap", "wg", "ppp", "utun", "tailscale", "zt", "wireguard", "ipsec", "rmnet",
-        "ccmni", "pdp", "wwan", "cdc-wdm", "seth", "clat", "r_rmnet", "dummy",
-        "docker", "veth", "virbr", "vmnet", "vboxnet", "vethernet", "hyper-v", "virtual", "br-",
-        "p2p", "awdl", "llw", "anpi", "bluetooth", "bnep", "sit", "gre", "ip6tnl", "vti",
-        "xfrm", "nflog", "nfqueue", "ifb", "kube", "cilium", "flannel", "calico", "podman",
-        "lxc", "lxd", "nordlynx", "mullvad", "proton", "gif", "erspan", "mpls", "vpn", "tunnel",
+        "tun",
+        "tap",
+        "wg",
+        "ppp",
+        "utun",
+        "tailscale",
+        "zt",
+        "wireguard",
+        "ipsec",
+        "rmnet",
+        "ccmni",
+        "pdp",
+        "wwan",
+        "cdc-wdm",
+        "seth",
+        "clat",
+        "r_rmnet",
+        "dummy",
+        "docker",
+        "veth",
+        "virbr",
+        "vmnet",
+        "vboxnet",
+        "vethernet",
+        "hyper-v",
+        "virtual",
+        "br-",
+        "p2p",
+        "awdl",
+        "llw",
+        "anpi",
+        "bluetooth",
+        "bnep",
+        "sit",
+        "gre",
+        "ip6tnl",
+        "vti",
+        "xfrm",
+        "nflog",
+        "nfqueue",
+        "ifb",
+        "kube",
+        "cilium",
+        "flannel",
+        "calico",
+        "podman",
+        "lxc",
+        "lxd",
+        "nordlynx",
+        "mullvad",
+        "proton",
+        "gif",
+        "erspan",
+        "mpls",
+        "vpn",
+        "tunnel",
     ];
     if PREFIX_EXCLUDED.iter().any(|p| n.starts_with(p)) {
         return true;
@@ -240,12 +290,7 @@ fn select_lan_interfaces(candidates: Vec<IfaceCandidate>) -> Vec<NetInterface> {
     } else {
         private
     };
-    out.sort_by_key(|i| {
-        (
-            interface_priority(&i.name, i.ip),
-            u32::from(i.ip),
-        )
-    });
+    out.sort_by_key(|i| (interface_priority(&i.name, i.ip), u32::from(i.ip)));
     out
 }
 
@@ -985,22 +1030,35 @@ mod tests {
             is_loopback: false,
         };
         let selected = select_lan_interfaces(vec![
-            cand("rmnet_data0", [10, 0, 0, 5], [255, 255, 255, 0], true, false),
+            cand(
+                "rmnet_data0",
+                [10, 0, 0, 5],
+                [255, 255, 255, 0],
+                true,
+                false,
+            ),
             cand("tun0", [10, 8, 0, 2], [255, 255, 255, 0], true, true),
             cand("Ethernet", [10, 0, 0, 9], [255, 255, 255, 0], true, false),
             cand("Wi-Fi", [192, 168, 1, 102], [255, 255, 255, 0], true, false),
-            cand("Ethernet 3", [169, 254, 9, 53], [255, 255, 0, 0], true, false),
+            cand(
+                "Ethernet 3",
+                [169, 254, 9, 53],
+                [255, 255, 0, 0],
+                true,
+                false,
+            ),
             cand("wlan0", [192, 168, 1, 50], [255, 255, 255, 0], false, false),
         ]);
         let ips: Vec<Ipv4Addr> = selected.iter().map(|i| i.ip).collect();
         assert_eq!(
             ips,
-            vec![
-                Ipv4Addr::new(192, 168, 1, 102),
-                Ipv4Addr::new(10, 0, 0, 9)
-            ]
+            vec![Ipv4Addr::new(192, 168, 1, 102), Ipv4Addr::new(10, 0, 0, 9)]
         );
-        assert!(selected.iter().all(|i| i.name != "rmnet_data0" && i.name != "tun0"));
+        assert!(
+            selected
+                .iter()
+                .all(|i| i.name != "rmnet_data0" && i.name != "tun0")
+        );
 
         let only_link_local = select_lan_interfaces(vec![cand(
             "Ethernet 3",

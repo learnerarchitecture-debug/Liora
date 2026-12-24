@@ -12,6 +12,8 @@ import '../widgets/buttons.dart';
 import '../widgets/cards.dart';
 import '../widgets/feedback.dart';
 import '../widgets/liora_logo.dart';
+import 'security_screen.dart';
+import 'trusted_screen.dart';
 
 enum _UpdatePhase { idle, checking, upToDate, available, noReleases, downloading, downloaded, failed }
 
@@ -375,6 +377,134 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                     const SizedBox(height: 24),
 
+                    // ---- Appearance & language ---------------------------------
+                    const SectionHeader(title: 'Appearance', subtitle: 'Theme and motion'),
+                    const SizedBox(height: 12),
+                    LioraCard(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text('Theme', style: LioraText.label.copyWith(fontSize: 14.5)),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: SegmentedButton<String>(
+                              showSelectedIcon: false,
+                              segments: const <ButtonSegment<String>>[
+                                ButtonSegment<String>(
+                                  value: 'system',
+                                  label: Text('System'),
+                                  icon: Icon(Icons.brightness_auto_rounded, size: 18),
+                                ),
+                                ButtonSegment<String>(
+                                  value: 'light',
+                                  label: Text('Light'),
+                                  icon: Icon(Icons.light_mode_outlined, size: 18),
+                                ),
+                                ButtonSegment<String>(
+                                  value: 'dark',
+                                  label: Text('Dark'),
+                                  icon: Icon(Icons.dark_mode_outlined, size: 18),
+                                ),
+                              ],
+                              selected: <String>{engine.themeMode},
+                              onSelectionChanged: (selection) async {
+                                final error = await engine.setThemeMode(selection.first);
+                                if (error != null && context.mounted) {
+                                  showLioraSnack(context, error, error: true);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'System follows your device’s light or dark setting.',
+                            style: LioraText.caption,
+                          ),
+                          const SizedBox(height: 14),
+                          const Divider(),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text('Reduce motion', style: LioraText.label.copyWith(fontSize: 14.5)),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Freezes ambient drift and pulsing accents.',
+                                      style: LioraText.caption,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch.adaptive(
+                                value: engine.reducedMotion,
+                                onChanged: (value) => engine.setReducedMotion(value),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // ---- Language ----------------------------------------------
+                    const SectionHeader(title: 'Language', subtitle: 'More languages after v1.0'),
+                    const SizedBox(height: 12),
+                    LioraCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      child: Column(
+                        children: <Widget>[
+                          _InfoRow(
+                            icon: Icons.translate_rounded,
+                            label: 'English',
+                            value: 'Default',
+                            valueColor: LioraColors.ion400,
+                          ),
+                          const Divider(),
+                          _InfoRow(
+                            icon: Icons.language_rounded,
+                            label: 'हिन्दी (Hindi)',
+                            value: 'Coming after v1.0',
+                            valueColor: LioraColors.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // ---- Privacy & security ------------------------------------
+                    const SectionHeader(title: 'Privacy & security'),
+                    const SizedBox(height: 12),
+                    LioraCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                      child: Column(
+                        children: <Widget>[
+                          _SettingsLink(
+                            icon: Icons.verified_user_outlined,
+                            title: 'Trusted devices',
+                            subtitle: 'Trusted-only mode, trusted receive & reconnect',
+                            onTap: () => Navigator.of(context).push<void>(
+                              MaterialPageRoute<void>(builder: (_) => const TrustedScreen()),
+                            ),
+                          ),
+                          const Divider(),
+                          _SettingsLink(
+                            icon: Icons.shield_outlined,
+                            title: 'Security Center',
+                            subtitle: 'Protection, device checks, activity & disconnect',
+                            onTap: () => Navigator.of(context).push<void>(
+                              MaterialPageRoute<void>(builder: (_) => const SecurityScreen()),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
                     // ---- Storage -----------------------------------------------
                     const SectionHeader(title: 'Storage & data location'),
                     const SizedBox(height: 12),
@@ -395,6 +525,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text('SAVE LAYOUT', style: LioraText.caption.copyWith(letterSpacing: 1.1, color: LioraColors.slate500)),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: SegmentedButton<String>(
+                              showSelectedIcon: false,
+                              segments: const <ButtonSegment<String>>[
+                                ButtonSegment<String>(
+                                  value: 'categories',
+                                  label: Text('Category folders'),
+                                  icon: Icon(Icons.folder_copy_outlined, size: 18),
+                                ),
+                                ButtonSegment<String>(
+                                  value: 'single_folder',
+                                  label: Text('Single folder'),
+                                  icon: Icon(Icons.folder_outlined, size: 18),
+                                ),
+                              ],
+                              selected: <String>{snapshot.storageLayout},
+                              onSelectionChanged: (selection) async {
+                                final error = await engine.setStorage(layout: selection.first);
+                                if (error != null && context.mounted) {
+                                  showLioraSnack(context, error, error: true);
+                                } else if (context.mounted) {
+                                  showLioraSnack(
+                                    context,
+                                    selection.first == 'single_folder'
+                                        ? 'Single-folder layout saved.'
+                                        : 'Category-folder layout saved.',
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            snapshot.isSingleFolder
+                                ? 'Single folder writes every category directly under the chosen root with no extra Liora level. '
+                                    'On Android, files are imported to Download/Liora/<category>/ after completion.'
+                                : 'Category folders group files by type under the Liora folder.',
+                            style: LioraText.caption.copyWith(height: 1.4),
                           ),
                           const SizedBox(height: 14),
                           Text('APP STAGING FOLDER', style: LioraText.caption.copyWith(letterSpacing: 1.1, color: LioraColors.slate500)),
@@ -678,7 +851,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: Icons.system_update_alt_rounded,
                 height: 50,
                 onPressed: _downloadUpdate,
-                trailing: apk.size > 0 ? Text(formatBytes(apk.size), style: LioraText.mono.copyWith(fontSize: 11, color: LioraColors.ink950.withValues(alpha: 0.7))) : null,
+                trailing: apk.size > 0 ? Text(formatBytes(apk.size), style: LioraText.mono.copyWith(fontSize: 11, color: LioraColors.inkNavy.withValues(alpha: 0.7))) : null,
               ),
               const SizedBox(height: 6),
               Text(
@@ -847,6 +1020,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         );
     }
+  }
+}
+
+class _SettingsLink extends StatelessWidget {
+  const _SettingsLink({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      semanticLabel: '$title. $subtitle',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: <Widget>[
+            FileGlyph(icon: icon, color: LioraColors.iris400, size: 40),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(title, style: LioraText.label.copyWith(fontSize: 14.5)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: LioraText.caption.copyWith(height: 1.35)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
+          ],
+        ),
+      ),
+    );
   }
 }
 

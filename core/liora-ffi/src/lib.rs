@@ -20,8 +20,8 @@
 //!   internal error, so a Rust panic can never crash the Dart isolate.
 //! * `LioraEngine` is an opaque handle; Dart treats it as `Opaque`.
 
-use std::ffi::{c_char, CStr, CString};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use liora_core::Engine;
 
@@ -100,7 +100,9 @@ pub extern "C" fn liora_engine_command_json(
     }
     let json = catch_unwind(AssertUnwindSafe(|| {
         let h = unsafe { &*handle };
-        let cmd = unsafe { CStr::from_ptr(command_json) }.to_str().unwrap_or("");
+        let cmd = unsafe { CStr::from_ptr(command_json) }
+            .to_str()
+            .unwrap_or("");
         h.0.command_json(cmd)
     }));
     into_c_string(json.ok())

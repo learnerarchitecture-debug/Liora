@@ -57,19 +57,20 @@ class Pill extends StatelessWidget {
     super.key,
     required this.label,
     this.icon,
-    this.color = LioraColors.textSecondary,
+    this.color,
     this.dense = false,
     this.filled = true,
   });
 
   final String label;
   final IconData? icon;
-  final Color color;
+  final Color? color;
   final bool dense;
   final bool filled;
 
   @override
   Widget build(BuildContext context) {
+    final color = this.color ?? LioraColors.textSecondary;
     return Container(
       padding: EdgeInsets.symmetric(horizontal: dense ? 9 : 11, vertical: dense ? 5 : 6),
       decoration: BoxDecoration(
@@ -191,7 +192,7 @@ class SectionHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (trailing != null) trailing!,
+        ?trailing,
       ],
     );
   }

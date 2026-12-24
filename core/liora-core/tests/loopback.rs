@@ -19,12 +19,7 @@ use serde_json::Value;
 fn unique_dir(tag: &str) -> PathBuf {
     let mut n = 0;
     loop {
-        let d = std::env::temp_dir().join(format!(
-            "liora-it-{}-{}-{}",
-            tag,
-            std::process::id(),
-            n
-        ));
+        let d = std::env::temp_dir().join(format!("liora-it-{}-{}-{}", tag, std::process::id(), n));
         if std::fs::create_dir_all(&d).is_ok() && d.is_dir() {
             // Ensure uniqueness across parallel test threads.
             let marker = d.join(".lock");
@@ -73,6 +68,7 @@ impl Harness {
             discovery: false,
             listen_port: 0,
             allow_loopback_join: true,
+            layout: "categories".into(),
         })
         .expect("host engine");
         let peer = Engine::new(EngineConfig {
@@ -82,6 +78,7 @@ impl Harness {
             discovery: false,
             listen_port: 0,
             allow_loopback_join: true,
+            layout: "categories".into(),
         })
         .expect("peer engine");
         Harness {
@@ -203,27 +200,30 @@ fn qr_pairing_and_transfer() {
     assert_eq!(snap.outgoing.len(), 3, "three outgoing entries expected");
 
     // Receiver (host) opens an offer.
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "receiver" }))
-        .expect("start_offer");
-    let offer_uri = h
-        .host
-        .snapshot()
-        .offer
-        .expect("offer present")
-        .uri
-        .clone();
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
+    let offer_uri = h.host.snapshot().offer.expect("offer present").uri.clone();
     assert!(offer_uri.starts_with("liora://pair/v1?"), "QR uri shape");
 
     // Sender joins via QR.
-    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": offer_uri }))
-        .expect("join_qr");
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "join_qr", "uri": offer_uri }),
+    )
+    .expect("join_qr");
 
     // Receiver should reach manifest review.
     Harness::wait_phase(&h.host, &["manifest_review"], TIMEOUT);
     let manifest = h.host.snapshot().manifest.expect("manifest view");
     assert_eq!(manifest.total_files, 3);
     assert_eq!(manifest.total_dirs, 1, "the 'sub' directory entry");
-    assert_eq!(manifest.total_bytes, b"hello liora world".len() as u64 + b"nested content 123".len() as u64);
+    assert_eq!(
+        manifest.total_bytes,
+        b"hello liora world".len() as u64 + b"nested content 123".len() as u64
+    );
 
     // Accept.
     Harness::cmd(&h.host, serde_json::json!({ "cmd": "accept_manifest" })).expect("accept");
@@ -269,8 +269,11 @@ fn code_pairing_wrong_code_fails() {
     )
     .expect("add_outgoing");
 
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "receiver" }))
-        .expect("start_offer");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
     let offer = h.host.snapshot().offer.expect("offer");
     let port = offer.port;
 
@@ -310,8 +313,11 @@ fn code_pairing_and_transfer() {
     )
     .expect("add_outgoing");
 
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "receiver" }))
-        .expect("start_offer");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
     let offer = h.host.snapshot().offer.expect("offer");
     // Display code is XXXX-XXXX; the protocol password is the 8 chars w/o dash.
     let code = offer.code.replace('-', "");
@@ -352,8 +358,11 @@ fn decline_manifest() {
         serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("secret.txt").to_string_lossy()] }),
     )
     .expect("add_outgoing");
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "receiver" }))
-        .expect("start_offer");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
     let uri = h.host.snapshot().offer.expect("offer").uri.clone();
     Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
 
@@ -403,8 +412,11 @@ fn multi_part_transfer() {
         serde_json::json!({ "cmd": "add_outgoing", "paths": [big.to_string_lossy()] }),
     )
     .expect("add_outgoing");
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "receiver" }))
-        .expect("start_offer");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
     let uri = h.host.snapshot().offer.expect("offer").uri.clone();
     Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
 
@@ -418,7 +430,11 @@ fn multi_part_transfer() {
 
     let out = h.host_root.join("Other").join("big.dat");
     assert!(out.exists(), "big.dat published at {:?}", out);
-    assert_eq!(std::fs::read(&out).unwrap(), data, "multi-part payload must match");
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        data,
+        "multi-part payload must match"
+    );
 
     h.shutdown();
 }
@@ -436,8 +452,11 @@ fn cancel_session() {
         serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("c.txt").to_string_lossy()] }),
     )
     .expect("add_outgoing");
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "receiver" }))
-        .expect("start_offer");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
     let uri = h.host.snapshot().offer.expect("offer").uri.clone();
     Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
 
@@ -469,8 +488,11 @@ fn sender_hosted_offer() {
         serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("from-host.txt").to_string_lossy()] }),
     )
     .expect("host add_outgoing");
-    Harness::cmd(&h.host, serde_json::json!({ "cmd": "start_offer", "role": "sender" }))
-        .expect("start_offer sender");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "sender" }),
+    )
+    .expect("start_offer sender");
     let uri = h.host.snapshot().offer.expect("offer").uri.clone();
     assert!(uri.contains("r=sender"), "host-sender QR role");
 
@@ -487,6 +509,366 @@ fn sender_hosted_offer() {
     let out = h.peer_root.join("Documents").join("from-host.txt");
     assert!(out.exists(), "file published on receiver at {:?}", out);
     assert_eq!(std::fs::read(&out).unwrap(), b"sent by the host");
+
+    h.shutdown();
+}
+/// TRUSTED mode: after a QR pairing establishes mutual trust, the receiver arms
+/// trusted receive and the sender reconnects in TRUSTED mode (no QR/code) and
+/// transfers again (doc 06 §6.4).
+#[test]
+fn trusted_receive_and_reconnect() {
+    let h = Harness::new("Host", "Peer");
+    let src = h.source_dir().to_path_buf();
+    write_file(&src.join("hello.txt"), b"first transfer over QR");
+
+    // --- Step 1: a QR pairing so both devices learn each other's identity. ---
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("hello.txt").to_string_lossy()] }),
+    )
+    .expect("add_outgoing");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
+    let uri = h.host.snapshot().offer.expect("offer").uri.clone();
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
+    Harness::wait_phase(&h.host, &["manifest_review"], TIMEOUT);
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "accept_manifest" })).expect("accept");
+    Harness::wait_phase(&h.host, &["completed"], TIMEOUT);
+    Harness::wait_phase(&h.peer, &["completed"], TIMEOUT);
+
+    // Both devices explicitly opt in to trusting the other.
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "trust_peer" })).expect("host trust_peer");
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "trust_peer" })).expect("peer trust_peer");
+    assert_eq!(
+        h.host.snapshot().trusted_devices.len(),
+        1,
+        "host trusts peer"
+    );
+    assert_eq!(
+        h.peer.snapshot().trusted_devices.len(),
+        1,
+        "peer trusts host"
+    );
+
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "dismiss_result" })).expect("host dismiss");
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "dismiss_result" })).expect("peer dismiss");
+
+    // --- Step 2: peer sends again, this time over a TRUSTED reconnect. ---
+    write_file(
+        &src.join("trusted.txt"),
+        b"second transfer over trusted mode",
+    );
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("trusted.txt").to_string_lossy()] }),
+    )
+    .expect("add_outgoing 2");
+
+    // Host (receiver) arms trusted receive.
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "arm_trusted_receive" }))
+        .expect("arm_trusted_receive");
+    let port = h.host.snapshot().trusted_receive.port;
+    assert!(port != 0, "trusted receive listener port");
+    assert!(h.host.snapshot().trusted_receive.armed);
+
+    // Peer (sender) reconnects in TRUSTED mode to the armed listener.
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "join_trusted", "targets": [ { "host": "127.0.0.1", "port": port } ] }),
+    )
+    .expect("join_trusted");
+
+    // The session is in TRUSTED mode on both sides.
+    Harness::wait_phase(
+        &h.peer,
+        &[
+            "connecting",
+            "waiting_accept",
+            "preparing",
+            "transferring",
+            "completed",
+        ],
+        TIMEOUT,
+    );
+    Harness::wait_phase(
+        &h.host,
+        &[
+            "manifest_review",
+            "waiting_accept",
+            "preparing",
+            "transferring",
+            "completed",
+        ],
+        TIMEOUT,
+    );
+    assert_eq!(
+        h.peer.snapshot().mode.as_deref(),
+        Some("trusted"),
+        "peer mode is trusted"
+    );
+
+    Harness::wait_phase(&h.host, &["manifest_review"], TIMEOUT);
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "accept_manifest" })).expect("accept");
+    Harness::wait_phase(&h.host, &["completed"], TIMEOUT);
+    Harness::wait_phase(&h.peer, &["completed"], TIMEOUT);
+
+    let out = h.host_root.join("Documents").join("trusted.txt");
+    assert!(out.exists(), "file published on receiver at {:?}", out);
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        b"second transfer over trusted mode"
+    );
+
+    // Trusted receive auto-disarmed once the session authenticated.
+    assert!(
+        !h.host.snapshot().trusted_receive.armed,
+        "trusted receive disarmed after auth"
+    );
+
+    h.shutdown();
+}
+
+/// In-session reconnect/resume: the sender's control connection is dropped
+/// after the resume grant is stored; both sides enter the reconnect window,
+/// the sender resumes on the receiver's data listener with a rotated epoch,
+/// already-verified data is preserved, and the transfer finishes intact.
+#[test]
+fn resume_after_control_drop() {
+    let h = Harness::new("Host", "Peer");
+    let src = h.source_dir().to_path_buf();
+    // 10 MiB + 777 bytes => 3 parts of 4 MiB.
+    let payload: Vec<u8> = (0..(10 * 1024 * 1024 + 777usize))
+        .map(|i| ((i * 31 + 7) % 251) as u8)
+        .collect();
+    write_file(&src.join("resume.dat"), &payload);
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("resume.dat").to_string_lossy()] }),
+    )
+    .expect("add_outgoing");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
+    let uri = h.host.snapshot().offer.expect("offer").uri.clone();
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
+    Harness::wait_phase(&h.host, &["manifest_review"], TIMEOUT);
+
+    // Ask the debug-build hook on the sender to drop the control socket as
+    // soon as the sender holds a resume grant. The flag is latched until the
+    // grant arrives, so there is no timing race with manifest acceptance.
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "accept_manifest" })).expect("accept");
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "debug_drop_control" }))
+        .expect("debug_drop_control");
+
+    Harness::wait_phase(&h.host, &["completed"], TIMEOUT);
+    Harness::wait_phase(&h.peer, &["completed"], TIMEOUT);
+
+    let host = h.host.snapshot();
+    let peer = h.peer.snapshot();
+    assert!(
+        peer.reconnect_restored,
+        "sender should record a restored connection"
+    );
+    assert!(
+        host.reconnect_restored,
+        "receiver should record a restored connection"
+    );
+    assert!(!host.reconnecting && !peer.reconnecting);
+
+    let out = h.host_root.join("Other").join("resume.dat");
+    assert!(out.exists(), "resumed file published at {:?}", out);
+    assert_eq!(std::fs::read(&out).unwrap(), payload);
+
+    assert!(
+        host.security
+            .activity
+            .iter()
+            .any(|a| a.detail.to_lowercase().contains("resumed")),
+        "receiver activity should note the resume"
+    );
+    assert!(
+        peer.security
+            .activity
+            .iter()
+            .any(|a| a.detail.to_lowercase().contains("resumed")),
+        "sender activity should note the resume"
+    );
+
+    h.shutdown();
+}
+
+/// Single-folder mode: the chosen root becomes the receiver root and files
+/// land in `<root>/<Category>/...` with no extra Liora level, and the layout
+/// is persisted in `settings.json`.
+#[test]
+fn single_folder_storage_publishes_under_chosen_root() {
+    let h = Harness::new("Host", "Peer");
+    let src = h.source_dir().to_path_buf();
+    write_file(&src.join("note.txt"), b"single folder payload");
+    let chosen = unique_dir("chosen-root");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({
+            "cmd": "set_storage",
+            "layout": "single_folder",
+            "root": chosen.to_string_lossy(),
+        }),
+    )
+    .expect("set_storage");
+    let snap = h.host.snapshot();
+    assert_eq!(snap.storage_layout, "single_folder");
+    assert_eq!(PathBuf::from(&snap.download_root), chosen);
+
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("note.txt").to_string_lossy()] }),
+    )
+    .expect("add_outgoing");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
+    let uri = h.host.snapshot().offer.expect("offer").uri.clone();
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
+    Harness::wait_phase(&h.host, &["manifest_review"], TIMEOUT);
+
+    let manifest = h.host.snapshot().manifest.expect("manifest view");
+    assert!(
+        manifest.destination_hint.contains("inside")
+            && manifest
+                .destination_hint
+                .contains(&chosen.display().to_string()),
+        "single-folder destination hint: {}",
+        manifest.destination_hint
+    );
+
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "accept_manifest" })).expect("accept");
+    Harness::wait_phase(&h.host, &["completed"], TIMEOUT);
+    Harness::wait_phase(&h.peer, &["completed"], TIMEOUT);
+
+    let out = chosen.join("Documents").join("note.txt");
+    assert!(
+        out.exists(),
+        "file published under chosen root at {:?}",
+        out
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"single folder payload");
+    assert!(
+        !chosen.join("Liora").exists(),
+        "no extra Liora level in single-folder mode"
+    );
+
+    let settings =
+        std::fs::read_to_string(h._host_data.join("settings.json")).expect("settings.json");
+    assert!(
+        settings.contains("single_folder"),
+        "persisted layout: {settings}"
+    );
+    h.shutdown();
+}
+
+/// A tampered trust store fails closed: re-loading the engine surfaces a
+/// warning, drops all trusted entries, refuses to arm trusted receive, and
+/// Trusted-only mode blocks new offers until a device is re-paired.
+#[test]
+fn tampered_trust_store_fails_closed_end_to_end() {
+    let h = Harness::new("Host", "Peer");
+    let src = h.source_dir().to_path_buf();
+    write_file(&src.join("hello.txt"), b"trust test");
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("hello.txt").to_string_lossy()] }),
+    )
+    .expect("add_outgoing");
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "receiver" }),
+    )
+    .expect("start_offer");
+    let uri = h.host.snapshot().offer.expect("offer").uri.clone();
+    Harness::cmd(&h.peer, serde_json::json!({ "cmd": "join_qr", "uri": uri })).expect("join_qr");
+    Harness::wait_phase(&h.host, &["manifest_review"], TIMEOUT);
+    Harness::cmd(&h.host, serde_json::json!({ "cmd": "trust_peer" })).expect("trust_peer");
+    assert_eq!(h.host.snapshot().trusted_devices.len(), 1);
+
+    h.host.shutdown();
+    let trust_path = h._host_data.join("trust.json");
+    let raw = std::fs::read_to_string(&trust_path).expect("trust.json");
+    assert!(
+        raw.contains("Trusted device"),
+        "stored alias present: {raw}"
+    );
+    std::fs::write(&trust_path, raw.replace("Trusted device", "Evil")).unwrap();
+
+    let host2 = Engine::new(EngineConfig {
+        data_dir: h._host_data.clone(),
+        download_root: h.host_root.clone(),
+        alias: Some("Host".into()),
+        discovery: false,
+        listen_port: 0,
+        allow_loopback_join: true,
+        layout: "categories".into(),
+    })
+    .expect("reload host");
+
+    let snap = host2.snapshot();
+    assert!(snap.trust_warning.is_some(), "tamper warning surfaced");
+    assert!(snap.trusted_devices.is_empty(), "trusted entries dropped");
+    let err = Harness::cmd(&host2, serde_json::json!({ "cmd": "arm_trusted_receive" }))
+        .expect_err("arm must fail on untrusted store");
+    assert!(err.to_lowercase().contains("integrity"), "error: {err}");
+    Harness::cmd(
+        &host2,
+        serde_json::json!({ "cmd": "set_trusted_only", "enabled": true }),
+    )
+    .expect("set_trusted_only");
+    let err = Harness::cmd(
+        &host2,
+        serde_json::json!({ "cmd": "start_offer", "role": "sender" }),
+    )
+    .expect_err("offers blocked in trusted-only mode");
+    assert!(err.to_lowercase().contains("trusted-only"), "error: {err}");
+
+    host2.shutdown();
+    h.peer.shutdown();
+}
+
+/// Trusted-only mode blocks new QR/CODE pairing offers.
+#[test]
+fn trusted_only_blocks_offers() {
+    let h = Harness::new("Host", "Peer");
+    let src = h.source_dir().to_path_buf();
+    write_file(&src.join("hello.txt"), b"hello");
+    Harness::cmd(
+        &h.peer,
+        serde_json::json!({ "cmd": "add_outgoing", "paths": [src.join("hello.txt").to_string_lossy()] }),
+    )
+    .expect("add_outgoing");
+
+    // Enable trusted-only (no devices trusted yet, but the toggle itself works).
+    Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "set_trusted_only", "enabled": true }),
+    )
+    .expect("set_trusted_only");
+    assert!(h.host.snapshot().trusted_only);
+
+    // A sender offer must now be refused.
+    let err = Harness::cmd(
+        &h.host,
+        serde_json::json!({ "cmd": "start_offer", "role": "sender" }),
+    )
+    .expect_err("offer should be blocked in trusted-only mode");
+    assert!(
+        err.to_lowercase().contains("trusted"),
+        "error mentions trusted-only: {err}"
+    );
 
     h.shutdown();
 }

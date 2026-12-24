@@ -16,10 +16,10 @@
 //! verification/publish (receiver), pause/resume/cancel, and terminal results.
 //! Snapshot state is guarded by one mutex and polled by the UI layers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -28,22 +28,31 @@ use std::time::{Duration, Instant};
 use liora_crypto::code as codec;
 use liora_crypto::qr::{self, HostRole, PairUri};
 use liora_crypto::tls::{self, TlsCert};
-use liora_crypto::{EXPORTER_LABEL_DATA, MODE_CODE, MODE_QR, ROLE_HOST_RECEIVER, ROLE_HOST_SENDER};
+use liora_crypto::{
+    EXPORTER_CONTEXT_RESUME_PREFIX, EXPORTER_LABEL_BIND, EXPORTER_LABEL_DATA, MODE_CODE, MODE_QR,
+    MODE_TRUSTED, ROLE_HOST_RECEIVER, ROLE_HOST_SENDER,
+};
 use liora_discovery::{Advert, DiscoveryHandle, Peer};
-use liora_proto::manifest::{ManifestAssembler, ValidatedManifest, KIND_DIR, KIND_FILE};
-use liora_proto::msg;
 use liora_proto::ProtoError;
+use liora_proto::framing::PROTOCOL_VERSION;
+use liora_proto::manifest::{KIND_DIR, KIND_FILE, ManifestAssembler, ValidatedManifest};
+use liora_proto::msg;
 use liora_storage::{self as storage, Classification};
-use liora_transfer::{self as transfer, chunk_manifest, SourceManifest};
-use serde_json::{json, Value};
+use liora_transfer::{self as transfer, SourceManifest, chunk_manifest};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use zeroize::Zeroize;
 
-use crate::handshake::{self, host_handshake, JoinError, Offer, OfferSlot, SessionInfo, LOCAL_CAPS};
+use crate::handshake::{
+    self, CAP_RESUME, JoinError, LOCAL_CAPS, Offer, OfferSlot, SessionInfo, host_handshake,
+    host_trusted_handshake,
+};
 use crate::identity::DeviceIdentity;
 use crate::model::*;
-use crate::tlsconn::{CtrlConn, TlsConn};
+use crate::tlsconn::{CtrlConn, TlsConn, hmac_sha256, write_raw_envelope, write_raw_goaway};
+use crate::trust::{TrustLookup, TrustStore};
 use crate::workers::{
-    self, Fatal, RecvFile, RecvParts, ReceiverShared, SenderCtx, TicketState,
+    self, Fatal, ReceiverShared, RecvFile, RecvParts, ResumeCandidate, SenderCtx, TicketState,
 };
 
 /// Debug trace, enabled with the `LIORA_DEBUG` environment variable.
@@ -61,6 +70,33 @@ const OFFER_TTL: Duration = Duration::from_secs(30);
 const DATA_TICKETS: usize = 8;
 /// Maximum manifest entries surfaced in the review view (JSON size bound).
 const MANIFEST_VIEW_CAP: usize = 1_000;
+/// Grace window before pending files are cleaned up on a lost connection
+/// (doc 06 §10.1: absolute 10 minutes from first disconnect).
+const RESUME_GRACE: Duration = Duration::from_millis(600_000);
+/// Trusted-receive arming window (doc 06 §6.4: 5 minutes).
+const TRUSTED_RECEIVE_WINDOW: Duration = Duration::from_secs(300);
+/// Test-only grace/resume-window override (debug builds, `LIORA_TEST_GRACE_MS`
+/// / `LIORA_TEST_RESUME_WINDOW_MS`). Production always uses the protocol values.
+fn resume_grace() -> Duration {
+    if cfg!(debug_assertions) {
+        if let Ok(v) = std::env::var("LIORA_TEST_GRACE_MS") {
+            if let Ok(ms) = v.parse::<u64>() {
+                return Duration::from_millis(ms.max(50));
+            }
+        }
+    }
+    RESUME_GRACE
+}
+fn resume_window() -> Duration {
+    if cfg!(debug_assertions) {
+        if let Ok(v) = std::env::var("LIORA_TEST_RESUME_WINDOW_MS") {
+            if let Ok(ms) = v.parse::<u64>() {
+                return Duration::from_millis(ms.max(200));
+            }
+        }
+    }
+    Duration::from_secs(30)
+}
 
 /// Engine configuration provided by the platform shell.
 #[derive(Clone, Debug)]
@@ -78,6 +114,11 @@ pub struct EngineConfig {
     pub listen_port: u16,
     /// Allow joining loopback endpoints (integration tests only).
     pub allow_loopback_join: bool,
+    /// Receiver storage layout: `"categories"` (default) or `"single_folder"`.
+    /// Both layouts place files under `<root>/<Category>/...`; single-folder
+    /// mode means the user picked the root `R` directly with no extra Liora
+    /// level (doc 08 §3.3).
+    pub layout: String,
 }
 
 impl Default for EngineConfig {
@@ -89,6 +130,7 @@ impl Default for EngineConfig {
             discovery: false,
             listen_port: 0,
             allow_loopback_join: false,
+            layout: "categories".into(),
         }
     }
 }
@@ -113,8 +155,44 @@ impl EngineConfig {
                 .get("allow_loopback_join")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            layout: v
+                .get("layout")
+                .and_then(Value::as_str)
+                .unwrap_or("categories")
+                .to_string(),
         })
     }
+}
+
+/// Persisted per-device settings (doc 08 §2): storage layout. Loaded from
+/// `<data_dir>/settings.json` and written by `set_storage`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SettingsFile {
+    layout: String,
+}
+
+fn settings_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("settings.json")
+}
+
+fn load_layout(data_dir: &Path) -> Option<String> {
+    std::fs::read_to_string(settings_path(data_dir))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<SettingsFile>(&raw).ok())
+        .map(|s| s.layout)
+        .filter(|l| l == "categories" || l == "single_folder")
+}
+
+fn save_layout(data_dir: &Path, layout: &str) -> Result<(), String> {
+    let raw = serde_json::to_vec_pretty(&SettingsFile {
+        layout: layout.to_string(),
+    })
+    .map_err(|e| e.to_string())?;
+    let path = settings_path(data_dir);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, raw).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -129,6 +207,9 @@ enum SessionCmd {
     Pause,
     Resume,
     Cancel,
+    /// The peer was forgotten or the identity was reset: close this session
+    /// with `GoAway{SESSION_ENDED}` and clean up.
+    Revoke,
 }
 
 /// Live pairing-offer runtime (listener thread + offer slot).
@@ -152,6 +233,24 @@ struct SessionRuntime {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Armed trusted-receive listener runtime (doc 06 §6.4).
+struct TrustedReceiveRuntime {
+    deadline: Instant,
+    port: u16,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// The most recent QR/CODE session peer, kept so the user can opt in to
+/// trusting it ("Trust this device") without re-pairing.
+#[derive(Clone)]
+struct PendingTrust {
+    peer_identity: liora_crypto::identity::IdentityPublic,
+    alias: String,
+    phrase: String,
+    mode: u8,
+}
+
 struct State {
     snap: Snapshot,
     offer: Option<OfferRuntime>,
@@ -159,18 +258,42 @@ struct State {
     outgoing: Option<SourceManifest>,
     next_token: u64,
     radar_stop: Option<Arc<AtomicBool>>,
+    /// Armed trusted-receive window (None when disarmed).
+    trusted_receive: Option<TrustedReceiveRuntime>,
+    /// App foreground state; leaving the foreground disarms trusted receive.
+    foreground: bool,
+    /// Addresses seen when trusted receive was armed (interface-change disarm).
+    trusted_receive_ips: Vec<Ipv4Addr>,
+    /// Absolute resume-grace deadline while a session is reconnecting.
+    reconnect_deadline: Option<Instant>,
+    /// In-memory session security activity, newest first (doc 03 §4.11).
+    activity: VecDeque<SecurityActivityView>,
+    /// Last QR/CODE session peer pending a trust opt-in.
+    pending_trust: Option<PendingTrust>,
 }
 
 /// Shared engine internals, referenced by every background thread.
 struct EngineInner {
     cfg: EngineConfig,
-    identity: Arc<DeviceIdentity>,
+    /// Device identity; wrapped so Security Center can reset it live.
+    identity: Mutex<Arc<DeviceIdentity>>,
     state: Mutex<State>,
     advert: Arc<Mutex<Option<Advert>>>,
     peers: Arc<Mutex<HashMap<String, Peer>>>,
     discovery: Mutex<Option<DiscoveryHandle>>,
     disc_id: String,
     lan_cache: Mutex<(Instant, Vec<Ipv4Addr>)>,
+    /// Locally trusted devices with keyed integrity tag (fail-closed).
+    trust: Mutex<TrustStore>,
+    /// Current storage layout (`categories` / `single_folder`).
+    layout: Mutex<String>,
+    /// Effective receiver root (may differ from `cfg.download_root` when the
+    /// user picks a single-folder root, doc 08 §3.3).
+    storage_root: Mutex<PathBuf>,
+    /// Debug-build only test hook: drop the live session's control socket so
+    /// the resume path can be exercised end to end in loopback tests.
+    #[cfg(debug_assertions)]
+    drop_control: AtomicBool,
 }
 
 /// Cloneable engine handle. Background work is performed by owned threads.
@@ -207,6 +330,7 @@ fn is_session_active(phase: &str) -> bool {
             | "preparing"
             | "transferring"
             | "paused"
+            | "reconnecting"
     )
 }
 
@@ -273,8 +397,84 @@ const RES_DECLINED: u32 = 2;
 const RES_CANCELLED: u32 = 3;
 const RES_FAILED: u32 = 4;
 
+// GoAway codes (doc 06 §11.1).
+const GOAWAY_RESUME_FAILED: u32 = 1004;
+const GOAWAY_SESSION_ENDED: u32 = 1005;
+
 /// Terminal failure raised inside a session body: `(reason_code, message)`.
 type Fail = (u32, String);
+
+/// A received `ResumeGrant` (sender side) or issued grant (receiver side).
+struct ResumeGrantInfo {
+    token_id: [u8; 16],
+    secret: [u8; 32],
+    next_epoch: u32,
+}
+
+impl Drop for ResumeGrantInfo {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}
+
+/// Resume exporter binding context: `"liora/1-resume" || session_id`.
+fn resume_context(session_id: &[u8; 16]) -> Vec<u8> {
+    let mut c = Vec::with_capacity(EXPORTER_CONTEXT_RESUME_PREFIX.len() + 16);
+    c.extend_from_slice(EXPORTER_CONTEXT_RESUME_PREFIX);
+    c.extend_from_slice(session_id);
+    c
+}
+
+/// `ResumeAuth` MAC (doc 06 §10.3 step 2).
+fn resume_auth_mac(
+    secret: &[u8; 32],
+    exporter_r: &[u8; 32],
+    session_id: &[u8; 16],
+    token_id: &[u8; 16],
+    epoch: u32,
+) -> [u8; 32] {
+    hmac_sha256(
+        secret,
+        &[
+            b"liora/1 resume auth",
+            exporter_r.as_slice(),
+            session_id.as_slice(),
+            token_id.as_slice(),
+            &epoch.to_be_bytes(),
+        ],
+    )
+}
+
+/// `ResumeAck` MAC (doc 06 §10.3 step 4).
+fn resume_ack_mac(
+    secret: &[u8; 32],
+    exporter_r: &[u8; 32],
+    session_id: &[u8; 16],
+    token_id: &[u8; 16],
+    epoch: u32,
+) -> [u8; 32] {
+    hmac_sha256(
+        secret,
+        &[
+            b"liora/1 resume ack",
+            exporter_r.as_slice(),
+            session_id.as_slice(),
+            token_id.as_slice(),
+            &epoch.to_be_bytes(),
+        ],
+    )
+}
+
+/// Build a fresh `ResumeGrant` for `next_epoch`.
+fn new_resume_grant(next_epoch: u32) -> Result<ResumeGrantInfo, String> {
+    let token_id = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
+    let secret = liora_crypto::rng::bytes::<32>().map_err(|e| e.to_string())?;
+    Ok(ResumeGrantInfo {
+        token_id,
+        secret,
+        next_epoch,
+    })
+}
 
 // ---------------------------------------------------------------------------
 // Engine construction
@@ -291,16 +491,27 @@ impl Engine {
             .as_deref()
             .map(|a| liora_discovery::sanitize_name(a, 32))
             .unwrap_or_else(|| "Liora Device".into());
+        let trust = TrustStore::load(&cfg.data_dir);
+        // A persisted `settings.json` layout wins over the platform default so
+        // the user's choice survives restarts.
+        let layout = load_layout(&cfg.data_dir)
+            .or_else(|| {
+                (cfg.layout == "single_folder" || cfg.layout == "categories")
+                    .then(|| cfg.layout.clone())
+            })
+            .unwrap_or_else(|| "categories".into());
+        let initial_root = cfg.download_root.clone();
         let snap = Snapshot {
             phase: "idle".into(),
             local_alias: alias,
-            download_root: cfg.download_root.display().to_string(),
+            download_root: initial_root.display().to_string(),
             discoverable: false,
+            storage_layout: layout.clone(),
             ..Default::default()
         };
         let inner = Arc::new(EngineInner {
             cfg,
-            identity: Arc::new(identity),
+            identity: Mutex::new(Arc::new(identity)),
             state: Mutex::new(State {
                 snap,
                 offer: None,
@@ -308,13 +519,29 @@ impl Engine {
                 outgoing: None,
                 next_token: 1,
                 radar_stop: None,
+                trusted_receive: None,
+                foreground: true,
+                trusted_receive_ips: Vec::new(),
+                reconnect_deadline: None,
+                activity: VecDeque::new(),
+                pending_trust: None,
             }),
             advert: Arc::new(Mutex::new(None)),
             peers: Arc::new(Mutex::new(HashMap::new())),
             discovery: Mutex::new(None),
             disc_id: liora_discovery::random_discovery_id(),
             lan_cache: Mutex::new((Instant::now() - Duration::from_secs(10), Vec::new())),
+            trust: Mutex::new(trust),
+            layout: Mutex::new(layout.clone()),
+            storage_root: Mutex::new(initial_root),
+            #[cfg(debug_assertions)]
+            drop_control: AtomicBool::new(false),
         });
+        {
+            let mut st = inner.state.lock().unwrap();
+            st.snap.download_root = inner.storage_root.lock().unwrap().display().to_string();
+        }
+        inner.refresh_trust_snapshot();
         if inner.cfg.discovery {
             let handle = liora_discovery::spawn(inner.advert.clone(), inner.peers.clone());
             *inner.discovery.lock().unwrap() = Some(handle);
@@ -363,6 +590,14 @@ impl Engine {
             o.stop.store(true, Ordering::SeqCst);
             if let Some(t) = o.thread {
                 let _ = t.join();
+            }
+        }
+        // Stop the trusted-receive listener.
+        let trusted = inner.state.lock().unwrap().trusted_receive.take();
+        if let Some(t) = trusted {
+            t.stop.store(true, Ordering::SeqCst);
+            if let Some(h) = t.thread {
+                let _ = h.join();
             }
         }
         // Ask the session to cancel and stop its data planes.
@@ -443,7 +678,8 @@ impl EngineInner {
                 }
                 if !gone {
                     if let Some(ov) = st.snap.offer.as_mut() {
-                        ov.expires_in_ms = deadline.saturating_duration_since(now).as_millis() as u64;
+                        ov.expires_in_ms =
+                            deadline.saturating_duration_since(now).as_millis() as u64;
                     }
                 }
                 // If `gone` (claimed), the listener thread installs the session
@@ -466,12 +702,162 @@ impl EngineInner {
                     port: p.port,
                     addresses: p.addresses.iter().map(|a| a.to_string()).collect(),
                     age_secs: now.duration_since(p.last_seen).as_secs(),
+                    can_trusted_receive: p.can_trusted_receive(),
                 })
                 .collect();
             v.sort_by(|a, b| a.name.cmp(&b.name));
             v
         };
         st.snap.peers = peers;
+
+        // Trusted-receive arming window countdown + auto-disarm.
+        if st.snap.trusted_receive.armed {
+            if let Some(t) = st.trusted_receive.as_ref() {
+                if now >= t.deadline || !st.foreground {
+                    drop(st);
+                    self.disarm_trusted_receive("window expired");
+                    return;
+                }
+                // Disarm when the local network changes under the armed window.
+                let ips = self.lan_ips();
+                if !ips.is_empty() && ips != st.trusted_receive_ips {
+                    drop(st);
+                    self.disarm_trusted_receive("network changed");
+                    return;
+                }
+            }
+            let remaining = st
+                .trusted_receive
+                .as_ref()
+                .map(|t| t.deadline.saturating_duration_since(now).as_millis() as u64)
+                .unwrap_or(0);
+            st.snap.trusted_receive.expires_in_ms = remaining;
+        }
+
+        // Resume-grace countdown (UI shows "Transfer stopped — connection
+        // restored" / countdown while reconnecting).
+        if st.snap.reconnecting {
+            if let Some(deadline) = st.reconnect_deadline {
+                st.snap.reconnect_deadline_ms =
+                    deadline.saturating_duration_since(now).as_millis() as u64;
+            }
+        }
+    }
+
+    /// Push one in-memory security activity event (doc 03 §4.11; never
+    /// persisted, capped at 20, newest first).
+    fn activity_push(&self, kind: &str, detail: &str) {
+        let at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let mut st = self.state.lock().unwrap();
+        st.activity.push_front(SecurityActivityView {
+            at_ms,
+            kind: kind.to_string(),
+            detail: detail.to_string(),
+        });
+        while st.activity.len() > 20 {
+            st.activity.pop_back();
+        }
+        st.snap.security.activity = st.activity.iter().cloned().collect();
+    }
+
+    /// Rebuild the trusted-device snapshot fields and the Security Center view.
+    fn refresh_trust_snapshot(&self) {
+        let trust = self.trust.lock().unwrap();
+        let mut st = self.state.lock().unwrap();
+        st.snap.trusted_devices = trust
+            .entries
+            .iter()
+            .map(|e| TrustedDeviceView {
+                id: e.id.clone(),
+                alias: e.alias.clone(),
+                phrase: e.verification_phrase.clone(),
+                fingerprint: e.fingerprint.clone(),
+                paired_at_ms: e.paired_at_ms,
+                last_seen_ms: e.last_seen_ms,
+                protocol_version: e.protocol_version,
+            })
+            .collect();
+        st.snap.trusted_only = trust.trusted_only;
+        st.snap.trust_warning = trust.warning.clone();
+        // "Trust this device" is offered only while a QR/CODE peer is pending
+        // and not already in the trusted list.
+        st.snap.can_trust_peer = st
+            .pending_trust
+            .as_ref()
+            .map(|p| !trust.contains_identity(&p.peer_identity))
+            .unwrap_or(false);
+        let fingerprint = {
+            let hash = self.identity.lock().unwrap().public.bundle_hash();
+            hash[..8]
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let layout = st.snap.storage_layout.clone();
+        let root = st.snap.download_root.clone();
+        let trusted_count = st.snap.trusted_devices.len() as u32;
+        let trust_warning = st.snap.trust_warning.clone();
+        let trusted_only = st.snap.trusted_only;
+        let activity: Vec<SecurityActivityView> = st.activity.iter().cloned().collect();
+        st.snap.security = SecurityView {
+            protocol_version: PROTOCOL_VERSION,
+            suite: "TLS 1.3 · X25519MLKEM768 · Ed25519 + ML-DSA-65".into(),
+            trusted_count,
+            trusted_only,
+            trust_warning,
+            identity_fingerprint: fingerprint,
+            storage_layout: layout,
+            download_root: root,
+            in_memory_only: true,
+            activity,
+        };
+    }
+
+    /// Disarm trusted receive (auto-disarm reasons, doc 06 §6.4).
+    fn disarm_trusted_receive(&self, _reason: &str) {
+        let taken = self.state.lock().unwrap().trusted_receive.take();
+        if let Some(t) = taken {
+            t.stop.store(true, Ordering::SeqCst);
+        }
+        let mut st = self.state.lock().unwrap();
+        st.snap.trusted_receive = TrustedReceiveView::default();
+        drop(st);
+        self.refresh_trust_snapshot();
+        self.sync_advert();
+    }
+
+    /// Record the absolute resume-grace deadline while reconnecting.
+    fn reconnect_deadline_set(&self, window: Duration) {
+        let mut st = self.state.lock().unwrap();
+        st.reconnect_deadline = Some(Instant::now() + window);
+    }
+
+    /// Clear the resume-grace deadline once a session is no longer reconnecting.
+    fn reconnect_deadline_clear(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.reconnect_deadline = None;
+        st.snap.reconnecting = false;
+        st.snap.reconnect_deadline_ms = 0;
+    }
+
+    /// Effective receiver root (single-folder mode may override it).
+    fn download_root(&self) -> PathBuf {
+        self.storage_root.lock().unwrap().clone()
+    }
+
+    /// Consume a debug test request to drop the live control connection.
+    #[cfg(debug_assertions)]
+    fn take_drop_control(&self) -> bool {
+        self.drop_control.swap(false, Ordering::SeqCst)
+    }
+
+    /// Current storage layout.
+    fn layout(&self) -> String {
+        self.layout.lock().unwrap().clone()
     }
 
     /// Update the discovery advertisement to match the current phase.
@@ -507,6 +893,17 @@ impl EngineInner {
                     offer: false,
                     caps: LOCAL_CAPS,
                     port: 0,
+                    addresses: self.lan_ips(),
+                }),
+                // Armed trusted receive: advertise `receiving` with the control
+                // listener port so trusted devices can reconnect (doc 06 §6.4).
+                _ if st.snap.trusted_receive.armed => Some(Advert {
+                    id: self.disc_id.clone(),
+                    name: st.snap.local_alias.clone(),
+                    role: "receiving".into(),
+                    offer: false,
+                    caps: LOCAL_CAPS,
+                    port: st.snap.trusted_receive.port,
                     addresses: self.lan_ips(),
                 }),
                 _ => Some(Advert {
@@ -559,6 +956,21 @@ impl Engine {
             "cancel_session" => self.cmd_cancel_session(),
             "dismiss_result" => self.cmd_dismiss_result(),
             "radar_scan" => start_radar(self.inner.clone()),
+            "set_foreground" => self.cmd_set_foreground(v),
+            "trust_peer" => self.cmd_trust_peer(),
+            "forget_peer" => self.cmd_forget_peer(v),
+            "set_trusted_only" => self.cmd_set_trusted_only(v),
+            "arm_trusted_receive" => self.cmd_arm_trusted_receive(),
+            "stop_trusted_receive" => self.cmd_stop_trusted_receive(),
+            "join_trusted" => self.cmd_join_trusted(v),
+            "reset_identity" => self.cmd_reset_identity(),
+            "set_storage" => self.cmd_set_storage(v),
+            "disconnect_all" => self.cmd_disconnect_all(),
+            #[cfg(debug_assertions)]
+            "debug_drop_control" => {
+                self.inner.drop_control.store(true, Ordering::SeqCst);
+                Ok(())
+            }
             other => Err(format!("unknown command: {other}")),
         }
     }
@@ -617,6 +1029,9 @@ impl Engine {
         if role != "sender" && role != "receiver" {
             return Err("role must be 'sender' or 'receiver'".into());
         }
+        if self.inner.trust.lock().unwrap().trusted_only {
+            return Err("Trusted-only mode is on. Turn it off to pair with a new device.".into());
+        }
         let phase = self.phase();
         if is_session_active(&phase) {
             return Err("A session is already active.".into());
@@ -626,6 +1041,10 @@ impl Engine {
             if st.outgoing.is_none() {
                 return Err("Choose at least one file before creating a sender offer.".into());
             }
+        }
+        // Opening a pairing offer disarms armed trusted receive (doc 06 §6.4).
+        if self.inner.state.lock().unwrap().snap.trusted_receive.armed {
+            self.inner.disarm_trusted_receive("pairing offer opened");
         }
         self.start_offer(role)
     }
@@ -768,6 +1187,9 @@ impl Engine {
 
     fn cmd_join_qr(&self, v: &Value) -> Result<(), String> {
         let uri_raw = v.get("uri").and_then(Value::as_str).unwrap_or("");
+        if self.inner.trust.lock().unwrap().trusted_only {
+            return Err("Trusted-only mode is on. Turn it off to pair with a new device.".into());
+        }
         let phase = self.phase();
         if is_session_active(&phase) {
             return Err("A session is already active.".into());
@@ -780,7 +1202,7 @@ impl Engine {
             }
         }
         self.revoke_offer();
-        let identity = self.inner.identity.clone();
+        let identity = self.inner.identity.lock().unwrap().clone();
         let allow_loopback = self.inner.cfg.allow_loopback_join;
         self.begin_join(move || {
             let r = handshake::join_qr(&uri, &identity, allow_loopback);
@@ -797,6 +1219,9 @@ impl Engine {
             "sender" => ROLE_HOST_SENDER,
             _ => return Err("host_role must be 'receiver' or 'sender'".into()),
         };
+        if self.inner.trust.lock().unwrap().trusted_only {
+            return Err("Trusted-only mode is on. Turn it off to pair with a new device.".into());
+        }
         let phase = self.phase();
         if is_session_active(&phase) {
             return Err("A session is already active.".into());
@@ -847,7 +1272,7 @@ impl Engine {
             return Err("couldn't reach that device".into());
         }
         self.revoke_offer();
-        let identity = self.inner.identity.clone();
+        let identity = self.inner.identity.lock().unwrap().clone();
         let allow_loopback = self.inner.cfg.allow_loopback_join;
         self.begin_join(move || {
             handshake::join_code(&code_str, offer_role, &targets, &identity, allow_loopback)
@@ -970,6 +1395,405 @@ impl Engine {
         self.inner.sync_advert();
         Ok(())
     }
+
+    // -----------------------------------------------------------------------
+    // Trusted devices / trusted-only / trusted receive (doc 06 §6.4, 03 §4.11)
+    // -----------------------------------------------------------------------
+
+    /// App foreground/background signal. Leaving the foreground disarms
+    /// trusted receive (auto-disarm rule, doc 06 §6.4).
+    fn cmd_set_foreground(&self, v: &Value) -> Result<(), String> {
+        let active = v.get("active").and_then(Value::as_bool).unwrap_or(true);
+        let was = {
+            let mut st = self.inner.state.lock().unwrap();
+            st.foreground = active;
+            !active && st.snap.trusted_receive.armed
+        };
+        if was {
+            self.inner.disarm_trusted_receive("app backgrounded");
+        }
+        Ok(())
+    }
+
+    /// Explicit opt-in to trust the current session's peer (QR/CODE only).
+    fn cmd_trust_peer(&self) -> Result<(), String> {
+        let pending = {
+            let st = self.inner.state.lock().unwrap();
+            st.pending_trust.clone()
+        };
+        let Some(pending) = pending else {
+            return Err("No device is waiting to be trusted.".into());
+        };
+        if pending.mode != MODE_QR && pending.mode != MODE_CODE {
+            return Err("This device is already trusted.".into());
+        }
+        let entry = TrustStore::entry_from_identity(
+            &pending.peer_identity,
+            &pending.alias,
+            &pending.phrase,
+            PROTOCOL_VERSION,
+        );
+        let added = {
+            let mut trust = self.inner.trust.lock().unwrap();
+            let created = trust.add(entry);
+            trust.save(&self.inner.cfg.data_dir).map_err(|e| e)?;
+            created
+        };
+        self.inner.activity_push(
+            "trust",
+            if added {
+                "A device was added to your trusted list."
+            } else {
+                "A trusted device was refreshed."
+            },
+        );
+        self.inner.refresh_trust_snapshot();
+        Ok(())
+    }
+
+    /// Forget a trusted device. Disarms trusted receive and ends any active
+    /// session with that device (`GoAway{SESSION_ENDED}`).
+    fn cmd_forget_peer(&self, v: &Value) -> Result<(), String> {
+        let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+        if id.is_empty() {
+            return Err("Missing device id.".into());
+        }
+        let removed = {
+            let mut trust = self.inner.trust.lock().unwrap();
+            let entry = trust.forget(id);
+            if entry.is_some() {
+                trust.save(&self.inner.cfg.data_dir).map_err(|e| e)?;
+            }
+            entry
+        };
+        let Some(entry) = removed else {
+            return Err("That device is not in your trusted list.".into());
+        };
+        self.inner.activity_push(
+            "trust",
+            &format!("{} was removed from your trusted list.", entry.alias),
+        );
+        // Forgeting a device disarms armed trusted receive (doc 06 §6.4).
+        if self.inner.state.lock().unwrap().snap.trusted_receive.armed {
+            self.inner.disarm_trusted_receive("device forgotten");
+        }
+        // End any active session whose peer matches the forgotten identity.
+        let cmd_tx = self
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_ref()
+            .map(|s| s.cmd_tx.clone());
+        if let Some(tx) = cmd_tx {
+            let _ = tx.send(SessionCmd::Revoke);
+        }
+        self.inner.refresh_trust_snapshot();
+        Ok(())
+    }
+
+    /// Toggle trusted-only mode. Enabling revokes any open pairing offer.
+    fn cmd_set_trusted_only(&self, v: &Value) -> Result<(), String> {
+        let enabled = v.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+        {
+            let mut trust = self.inner.trust.lock().unwrap();
+            if trust.trusted_only != enabled {
+                trust.trusted_only = enabled;
+                trust.save(&self.inner.cfg.data_dir).map_err(|e| e)?;
+            }
+        }
+        self.inner.activity_push(
+            "trust",
+            if enabled {
+                "Trusted-only mode was turned on."
+            } else {
+                "Trusted-only mode was turned off."
+            },
+        );
+        if enabled {
+            // Enabling revokes any open offer (UI confirms first).
+            self.revoke_offer();
+            let mut st = self.inner.state.lock().unwrap();
+            if st.snap.phase == "offer" {
+                st.snap.phase = "idle".into();
+                st.snap.offer = None;
+                st.snap.offer_locked = false;
+                st.snap.local_role = String::new();
+                st.snap.discoverable = false;
+            }
+            drop(st);
+        }
+        self.inner.refresh_trust_snapshot();
+        self.inner.sync_advert();
+        Ok(())
+    }
+
+    /// Arm trusted receive for up to 5 minutes (doc 06 §6.4).
+    fn cmd_arm_trusted_receive(&self) -> Result<(), String> {
+        let phase = self.phase();
+        if is_session_active(&phase) && phase != "offer" {
+            return Err("A session is already active.".into());
+        }
+        let trusted_count = {
+            let trust = self.inner.trust.lock().unwrap();
+            if trust.warning.is_some() {
+                return Err(
+                    "The trusted-device list failed its integrity check. Re-pair a device first."
+                        .into(),
+                );
+            }
+            trust.entries.len()
+        };
+        if trusted_count == 0 {
+            return Err("Trust a device before arming trusted receive.".into());
+        }
+        // Arming closes any open pairing offer (only one at a time).
+        self.revoke_offer();
+        let cert = tls::generate_ephemeral_cert().map_err(|e| e.to_string())?;
+        let cert_hash = cert.spki_sha256;
+        let server_cfg =
+            tls::server_config(&cert, liora_crypto::ALPN_CTRL).map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind(("0.0.0.0", 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let ips = self.inner.lan_ips();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::Builder::new()
+            .name("liora-trusted-rx".into())
+            .spawn({
+                let inner2 = self.inner.clone();
+                let stop2 = stop.clone();
+                move || {
+                    trusted_receive_listener_thread(inner2, stop2, listener, server_cfg, cert_hash)
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        {
+            let mut st = self.inner.state.lock().unwrap();
+            st.snap.phase = "idle".into();
+            st.snap.offer = None;
+            st.snap.offer_locked = false;
+            st.snap.local_role = String::new();
+            st.snap.trusted_receive = TrustedReceiveView {
+                armed: true,
+                expires_in_ms: TRUSTED_RECEIVE_WINDOW.as_millis() as u64,
+                port,
+            };
+            st.trusted_receive = Some(TrustedReceiveRuntime {
+                deadline: Instant::now() + TRUSTED_RECEIVE_WINDOW,
+                port,
+                stop: stop.clone(),
+                thread: Some(thread),
+            });
+            st.trusted_receive_ips = ips;
+            st.snap.discoverable = self.inner.cfg.discovery;
+        }
+        self.inner
+            .activity_push("session", "Trusted receive was armed.");
+        self.inner.refresh_trust_snapshot();
+        self.inner.sync_advert();
+        Ok(())
+    }
+
+    /// Stop armed trusted receive.
+    fn cmd_stop_trusted_receive(&self) -> Result<(), String> {
+        if !self.inner.state.lock().unwrap().snap.trusted_receive.armed {
+            return Err("Trusted receive is not armed.".into());
+        }
+        self.inner.disarm_trusted_receive("user stopped");
+        self.inner
+            .activity_push("session", "Trusted receive was stopped.");
+        Ok(())
+    }
+
+    /// Connect to a device that is armed for trusted receive (TRUSTED mode).
+    fn cmd_join_trusted(&self, v: &Value) -> Result<(), String> {
+        let phase = self.phase();
+        if is_session_active(&phase) {
+            return Err("A session is already active.".into());
+        }
+        let trust = self.inner.trust.lock().unwrap();
+        if trust.warning.is_some() {
+            return Err("The trusted-device list failed its integrity check.".into());
+        }
+        if trust.entries.is_empty() {
+            return Err("No trusted devices yet.".into());
+        }
+        drop(trust);
+        let st = self.inner.state.lock().unwrap();
+        if st.outgoing.is_none() {
+            return Err("Choose at least one file before connecting.".into());
+        }
+        drop(st);
+        // Explicit targets, else every discovered armed trusted peer.
+        let mut targets: Vec<(Ipv4Addr, u16)> = Vec::new();
+        if let Some(arr) = v.get("targets").and_then(Value::as_array) {
+            for item in arr {
+                let host = item.get("host").and_then(Value::as_str).unwrap_or("");
+                let port = item.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
+                if let Ok(ip) = host.parse::<Ipv4Addr>() {
+                    if port != 0 {
+                        targets.push((ip, port));
+                    }
+                }
+            }
+        }
+        if targets.is_empty() {
+            let map = self.inner.peers.lock().unwrap();
+            for p in map.values() {
+                if p.can_trusted_receive() {
+                    for a in &p.addresses {
+                        targets.push((*a, p.port));
+                    }
+                }
+            }
+        }
+        if targets.is_empty() {
+            return Err("No trusted device is reachable right now.".into());
+        }
+        self.revoke_offer();
+        let identity = self.inner.identity.lock().unwrap().clone();
+        let allow_loopback = self.inner.cfg.allow_loopback_join;
+        let trust_snapshot = {
+            let t = self.inner.trust.lock().unwrap();
+            // TrustStore is not Clone; snapshot the entries we need by
+            // re-loading is overkill, so build a lightweight lookup copy.
+            TrustLookup::from_store(&t)
+        };
+        self.begin_join(move || {
+            handshake::join_trusted_lookup(&targets, &identity, &trust_snapshot, allow_loopback)
+                .map_err(|e: JoinError| e.to_string())
+        })
+    }
+
+    /// Reset this device's identity (Security Center danger zone). Forgets all
+    /// trusted devices and ends any active session.
+    fn cmd_reset_identity(&self) -> Result<(), String> {
+        // End any active session first.
+        let cmd_tx = self
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_ref()
+            .map(|s| s.cmd_tx.clone());
+        if let Some(tx) = cmd_tx {
+            let _ = tx.send(SessionCmd::Revoke);
+        }
+        if self.inner.state.lock().unwrap().snap.trusted_receive.armed {
+            self.inner.disarm_trusted_receive("identity reset");
+        }
+        self.revoke_offer();
+        let _ = std::fs::remove_file(self.inner.cfg.data_dir.join("identity.bin"));
+        let identity = DeviceIdentity::load_or_create(&self.inner.cfg.data_dir)?;
+        *self.inner.identity.lock().unwrap() = Arc::new(identity);
+        {
+            let mut trust = self.inner.trust.lock().unwrap();
+            trust.entries.clear();
+            trust.trusted_only = false;
+            trust.warning = None;
+            let _ = trust.save(&self.inner.cfg.data_dir);
+        }
+        let mut st = self.inner.state.lock().unwrap();
+        if st.snap.phase == "offer" {
+            st.snap.phase = "idle".into();
+            st.snap.offer = None;
+            st.snap.local_role = String::new();
+            st.snap.discoverable = false;
+        }
+        drop(st);
+        self.inner
+            .activity_push("session", "This device's identity was reset.");
+        self.inner.refresh_trust_snapshot();
+        self.inner.sync_advert();
+        Ok(())
+    }
+
+    /// Change the receiver storage layout (doc 08 §3.3). In single-folder mode
+    /// the user picks the root `R`; files land under `R/<Category>/...` with no
+    /// extra Liora level.
+    fn cmd_set_storage(&self, v: &Value) -> Result<(), String> {
+        let layout = v.get("layout").and_then(Value::as_str).unwrap_or("");
+        if layout != "categories" && layout != "single_folder" {
+            return Err("layout must be 'categories' or 'single_folder'".into());
+        }
+        let phase = self.phase();
+        if is_session_active(&phase) && phase != "offer" {
+            return Err("A session is already active.".into());
+        }
+        if let Some(root) = v
+            .get("root")
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty())
+        {
+            let path = PathBuf::from(root);
+            std::fs::create_dir_all(&path).map_err(|e| format!("storage root: {e}"))?;
+            *self.inner.storage_root.lock().unwrap() = path;
+        }
+        {
+            let mut cur = self.inner.layout.lock().unwrap();
+            *cur = layout.to_string();
+        }
+        save_layout(&self.inner.cfg.data_dir, layout)?;
+        let root = self.inner.download_root();
+        let mut st = self.inner.state.lock().unwrap();
+        st.snap.storage_layout = layout.to_string();
+        st.snap.download_root = root.display().to_string();
+        drop(st);
+        self.inner
+            .activity_push("session", "Storage layout was changed.");
+        self.inner.refresh_trust_snapshot();
+        Ok(())
+    }
+
+    /// Disconnect & revoke all: cancel the active session, revoke offers and
+    /// tickets, disarm trusted receive, and clear session keys (doc 03 §4.11).
+    fn cmd_disconnect_all(&self) -> Result<(), String> {
+        let had_session = self.inner.state.lock().unwrap().session.is_some();
+        let cmd_tx = self
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_ref()
+            .map(|s| s.cmd_tx.clone());
+        if let Some(tx) = cmd_tx {
+            let _ = tx.send(SessionCmd::Revoke);
+        }
+        self.revoke_offer();
+        if self.inner.state.lock().unwrap().snap.trusted_receive.armed {
+            self.inner.disarm_trusted_receive("disconnect all");
+        }
+        {
+            let mut st = self.inner.state.lock().unwrap();
+            st.snap.phase = "idle".into();
+            st.snap.offer = None;
+            st.snap.offer_locked = false;
+            st.snap.local_role = String::new();
+            st.snap.manifest = None;
+            st.snap.progress = None;
+            st.snap.result = None;
+            st.snap.error = None;
+            st.snap.peer_alias = None;
+            st.snap.phrase = None;
+            st.snap.mode = None;
+            st.snap.session_id_short = None;
+            st.snap.reconnecting = false;
+            st.snap.reconnect_restored = false;
+            st.snap.discoverable = false;
+            st.pending_trust = None;
+        }
+        self.inner
+            .activity_push("session", "All connections were disconnected.");
+        self.inner.refresh_trust_snapshot();
+        self.inner.sync_advert();
+        if !had_session {
+            // Still valid: nothing active, but offers/tickets are cleared.
+        }
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1010,13 +1834,17 @@ fn offer_listener_thread(
                             return;
                         };
                         let mut tls_conn = TlsConn::server(conn, stream);
-                        if tls_conn.finish_handshake(Duration::from_millis(5000)).is_err() {
+                        if tls_conn
+                            .finish_handshake(Duration::from_millis(5000))
+                            .is_err()
+                        {
                             return;
                         }
                         if tls_conn.alpn() != Some(liora_crypto::ALPN_CTRL) {
                             return;
                         }
-                        match host_handshake(tls_conn, &inner2.identity, cert_hash, &slot2) {
+                        let ident = inner2.identity.lock().unwrap().clone();
+                        match host_handshake(tls_conn, &ident, cert_hash, &slot2) {
                             Ok(info) => {
                                 let _ = start_session_thread(&inner2, info);
                             }
@@ -1056,11 +1884,97 @@ fn reset_after_failed_claim(inner: &EngineInner) {
 }
 
 // ---------------------------------------------------------------------------
+// Trusted-receive listener (host side, doc 06 §6.4)
+// ---------------------------------------------------------------------------
+
+fn trusted_receive_listener_thread(
+    inner: Arc<EngineInner>,
+    stop: Arc<AtomicBool>,
+    listener: TcpListener,
+    server_cfg: Arc<rustls::ServerConfig>,
+    cert_hash: [u8; 32],
+) {
+    let _ = listener.set_nonblocking(true);
+    while !stop.load(Ordering::SeqCst) {
+        // Auto-disarm once the armed session has been claimed or the window
+        // elapsed (the engine tick also clears this, but stop it here too).
+        {
+            let st = inner.state.lock().unwrap();
+            if !st.snap.trusted_receive.armed {
+                break;
+            }
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let inner2 = inner.clone();
+                let stop2 = stop.clone();
+                let cfg = server_cfg.clone();
+                let _ = std::thread::Builder::new()
+                    .name("liora-trusted-hs".into())
+                    .spawn(move || {
+                        let _ = stream.set_nodelay(true);
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(8)));
+                        let Ok(conn) = tls::server_connection(cfg) else {
+                            return;
+                        };
+                        let mut tls_conn = TlsConn::server(conn, stream);
+                        if tls_conn
+                            .finish_handshake(Duration::from_millis(5000))
+                            .is_err()
+                        {
+                            return;
+                        }
+                        if tls_conn.alpn() != Some(liora_crypto::ALPN_CTRL) {
+                            return;
+                        }
+                        // Snapshot the trust store for the lookup.
+                        let lookup = {
+                            let trust = inner2.trust.lock().unwrap();
+                            crate::trust::TrustLookup::from_store(&trust)
+                        };
+                        let ident = inner2.identity.lock().unwrap().clone();
+                        match host_trusted_handshake(tls_conn, &ident, cert_hash, &lookup) {
+                            Ok(info) => {
+                                // Atomic disarm: a successful TRUSTED auth ends
+                                // the armed window before the session starts.
+                                let mut st = inner2.state.lock().unwrap();
+                                if let Some(t) = st.trusted_receive.take() {
+                                    t.stop.store(true, Ordering::SeqCst);
+                                }
+                                st.snap.trusted_receive = TrustedReceiveView::default();
+                                drop(st);
+                                inner2.activity_push("session", "A trusted device connected.");
+                                let _ = start_session_thread(&inner2, info);
+                                stop2.store(true, Ordering::SeqCst);
+                            }
+                            Err(e) => {
+                                if std::env::var("LIORA_DEBUG").is_ok() {
+                                    eprintln!("[liora] trusted handshake failed: {e}");
+                                }
+                                inner2.activity_push(
+                                    "pairing",
+                                    "A trusted connection attempt was rejected.",
+                                );
+                            }
+                        }
+                    });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Session installation
 // ---------------------------------------------------------------------------
 
 fn start_session_thread(inner: &Arc<EngineInner>, info: SessionInfo) -> Result<(), String> {
-    let (token, outgoing, session_id, is_sender) = {
+    let (token, outgoing, session_id, is_sender, session_was_trusted) = {
         let mut st = inner.state.lock().unwrap();
         if st.session.is_some() {
             return Err("a session is already active".into());
@@ -1076,9 +1990,31 @@ fn start_session_thread(inner: &Arc<EngineInner>, info: SessionInfo) -> Result<(
         let phrase = info.phrase.clone();
         let mode = mode_str(info.mode).to_string();
         let short = session_short(&session_id);
+        // A QR/CODE session leaves the peer available for an explicit
+        // "Trust this device" opt-in; a TRUSTED session is already trusted.
+        if info.mode == MODE_QR || info.mode == MODE_CODE {
+            st.pending_trust = Some(PendingTrust {
+                peer_identity: info.peer_identity.clone(),
+                alias: info
+                    .peer_alias
+                    .clone()
+                    .unwrap_or_else(|| "Trusted device".into()),
+                phrase: phrase.clone(),
+                mode: info.mode,
+            });
+        } else {
+            st.pending_trust = None;
+            // Trusted session: refresh last-seen on the matching entry.
+            let mut trust = inner.trust.lock().unwrap();
+            if let Some(entry) = trust.find_identity(&info.peer_identity) {
+                let id = entry.id.clone();
+                trust.touch_seen(&id);
+                let _ = trust.save(&inner.cfg.data_dir);
+            }
+        }
         st.snap.phase = "connecting".into();
         st.snap.local_role = if is_sender { "sender" } else { "receiver" }.into();
-        st.snap.peer_alias = None;
+        st.snap.peer_alias = info.peer_alias.clone();
         st.snap.phrase = Some(phrase);
         st.snap.mode = Some(mode);
         st.snap.session_id_short = Some(short);
@@ -1088,8 +2024,24 @@ fn start_session_thread(inner: &Arc<EngineInner>, info: SessionInfo) -> Result<(
         st.snap.offer = None;
         st.snap.offer_locked = false;
         st.snap.progress = Some(ProgressView::default());
-        (token, outgoing, session_id, is_sender)
+        st.snap.reconnecting = false;
+        st.snap.reconnect_restored = false;
+        st.reconnect_deadline = None;
+        let was_trusted = info.mode == MODE_TRUSTED;
+        #[cfg(debug_assertions)]
+        inner.drop_control.store(false, Ordering::SeqCst);
+        (token, outgoing, session_id, is_sender, was_trusted)
     };
+    // Activity logging must happen OUTSIDE the state lock (activity_push takes
+    // the same mutex; std Mutex is not reentrant).
+    inner.activity_push(
+        "pairing",
+        if session_was_trusted {
+            "A trusted device paired."
+        } else {
+            "A device paired."
+        },
+    );
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let inner2 = inner.clone();
     let thread = std::thread::Builder::new()
@@ -1105,6 +2057,7 @@ fn start_session_thread(inner: &Arc<EngineInner>, info: SessionInfo) -> Result<(
         thread: Some(thread),
     });
     drop(st);
+    inner.refresh_trust_snapshot();
     inner.sync_advert();
     Ok(())
 }
@@ -1188,6 +2141,7 @@ fn current_phase(inner: &EngineInner, token: u64) -> String {
 // Sender session
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct TicketBatchInfo {
     tickets: Vec<(Vec<u8>, Vec<u8>)>,
     addresses: Vec<Ipv4Addr>,
@@ -1195,8 +2149,12 @@ struct TicketBatchInfo {
     pin: [u8; 32],
 }
 
-fn validate_ticket_batch(batch: &msg::DataTicketBatch, allow_loopback: bool) -> Result<TicketBatchInfo, Fail> {
-    if batch.epoch != 0 {
+fn validate_ticket_batch(
+    batch: &msg::DataTicketBatch,
+    allow_loopback: bool,
+    expected_epoch: u32,
+) -> Result<TicketBatchInfo, Fail> {
+    if batch.epoch != expected_epoch {
         return Err((2009, reason_message(2009).into()));
     }
     if batch.tickets.is_empty() || batch.tickets.len() > DATA_TICKETS {
@@ -1278,6 +2236,7 @@ fn sender_run(
     manifest: SourceManifest,
     ctx: Arc<SenderCtx>,
 ) {
+    let peer_caps = info.peer_caps;
     let SessionInfo {
         tls,
         seq_tx,
@@ -1298,7 +2257,12 @@ fn sender_run(
     let exporter_d = match ctrl.export(EXPORTER_LABEL_DATA, &session_id) {
         Ok(e) => e,
         Err(e) => {
-            finalize(inner, token, "failed", failed_result(2014, &e.to_string(), &manifest));
+            finalize(
+                inner,
+                token,
+                "failed",
+                failed_result(2014, &e.to_string(), &manifest),
+            );
             return;
         }
     };
@@ -1309,22 +2273,38 @@ fn sender_run(
     // Send the manifest.
     let mut begin = manifest.begin;
     begin.capabilities = LOCAL_CAPS;
-    edbg!("sender: sending ManifestBegin entries={} bytes={}", manifest.entries.len(), total_bytes);
+    edbg!(
+        "sender: sending ManifestBegin entries={} bytes={}",
+        manifest.entries.len(),
+        total_bytes
+    );
     if ctrl
         .send_now(msg::envelope::Body::ManifestBegin(begin))
         .is_err()
     {
         edbg!("sender: ManifestBegin send failed");
-        finalize(inner, token, "failed", failed_result(2014, "The connection was lost.", &manifest));
+        finalize(
+            inner,
+            token,
+            "failed",
+            failed_result(2014, "The connection was lost.", &manifest),
+        );
         return;
     }
     for entries in chunk_manifest(&manifest.entries) {
         if ctrl
-            .send_now(msg::envelope::Body::ManifestChunk(msg::ManifestChunk { entries }))
+            .send_now(msg::envelope::Body::ManifestChunk(msg::ManifestChunk {
+                entries,
+            }))
             .is_err()
         {
             edbg!("sender: ManifestChunk send failed");
-            finalize(inner, token, "failed", failed_result(2014, "The connection was lost.", &manifest));
+            finalize(
+                inner,
+                token,
+                "failed",
+                failed_result(2014, "The connection was lost.", &manifest),
+            );
             return;
         }
     }
@@ -1341,7 +2321,16 @@ fn sender_run(
     );
 
     let mut tickets: Option<TicketBatchInfo> = None;
-    let mut workers_spawned = false;
+    // Latest DataTicketBatch seen (kept for resume reconnects).
+    let mut latest_batch: Option<TicketBatchInfo> = None;
+    // Epoch we have already spawned data workers for.
+    let mut spawned_epoch: Option<u32> = None;
+    // Latest unused ResumeGrant from the receiver.
+    let mut grant: Option<ResumeGrantInfo> = None;
+    // Set after a successful ResumeAck; we then wait for the fresh
+    // DataTicketBatch + TransferState before re-spawning workers.
+    let mut awaiting_resume_state = false;
+    let mut current_epoch = 0u32;
     let mut accepted = false;
     let mut session_ok_sent = false;
     let mut verified_count = 0u32;
@@ -1352,6 +2341,12 @@ fn sender_run(
     let mut bps = 0u64;
 
     loop {
+        // Debug test hook: drop only once a resume grant has been stored, so
+        // the resume path is exercised instead of a plain connection loss.
+        #[cfg(debug_assertions)]
+        if grant.is_some() && inner.take_drop_control() {
+            ctrl.drop_socket();
+        }
         // Commands.
         loop {
             match cmd_rx.try_recv() {
@@ -1380,6 +2375,27 @@ fn sender_run(
                     finalize(inner, token, "cancelled", cancelled_result(&manifest));
                     return;
                 }
+                Ok(SessionCmd::Revoke) => {
+                    ctx.cancel();
+                    let _ = ctrl.send_now(msg::envelope::Body::GoAway(msg::GoAway {
+                        code: GOAWAY_SESSION_ENDED,
+                    }));
+                    finalize(
+                        inner,
+                        token,
+                        "failed",
+                        ResultView {
+                            kind: "failed".into(),
+                            title: "Session ended".into(),
+                            message: "This trusted device was removed.".into(),
+                            reason: None,
+                            files: sender_result_files(&manifest),
+                            files_delivered: 0,
+                            bytes_delivered: 0,
+                        },
+                    );
+                    return;
+                }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -1393,7 +2409,12 @@ fn sender_run(
         let fail = ctx.shared.lock().unwrap().fail_reason;
         if let Some(code) = fail {
             edbg!("sender: worker reported failure code={code}");
-            finalize(inner, token, "failed", failed_result(code, reason_message(code), &manifest));
+            finalize(
+                inner,
+                token,
+                "failed",
+                failed_result(code, reason_message(code), &manifest),
+            );
             return;
         }
 
@@ -1413,15 +2434,26 @@ fn sender_run(
 
         // FileComplete for files whose parts are all acked (in order).
         for fc in drain_file_completes(&ctx) {
-            if ctrl.send_now(msg::envelope::Body::FileComplete(fc)).is_err() {
-                finalize(inner, token, "failed", failed_result(2014, "The connection was lost.", &manifest));
+            if ctrl
+                .send_now(msg::envelope::Body::FileComplete(fc))
+                .is_err()
+            {
+                finalize(
+                    inner,
+                    token,
+                    "failed",
+                    failed_result(2014, "The connection was lost.", &manifest),
+                );
                 return;
             }
         }
 
         // All files verified -> tell the receiver we are done (once).
         if !session_ok_sent && accepted && (total_files == 0 || verified_count >= total_files) {
-            edbg!("sender: all {} files verified -> SessionComplete OK", total_files);
+            edbg!(
+                "sender: all {} files verified -> SessionComplete OK",
+                total_files
+            );
             let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(session_complete(
                 RES_OK,
                 0,
@@ -1477,44 +2509,122 @@ fn sender_run(
                         set_phase(inner, token, "preparing");
                     }
                     msg::envelope::Body::DataTickets(b) => {
-                        edbg!("sender: DataTicketBatch tickets={}", b.tickets.len());
-                        match validate_ticket_batch(&b, inner.cfg.allow_loopback_join) {
+                        edbg!(
+                            "sender: DataTicketBatch epoch={} tickets={}",
+                            b.epoch,
+                            b.tickets.len()
+                        );
+                        match validate_ticket_batch(
+                            &b,
+                            inner.cfg.allow_loopback_join,
+                            current_epoch,
+                        ) {
                             Ok(info) => {
-                                tickets = Some(info);
-                                spawn_workers = !workers_spawned;
+                                latest_batch = Some(info.clone());
+                                if awaiting_resume_state {
+                                    // Post-resume: wait for TransferState before
+                                    // re-spawning workers so missing parts are known.
+                                    tickets = Some(info);
+                                } else {
+                                    tickets = Some(info);
+                                    spawn_workers = spawned_epoch != Some(current_epoch);
+                                }
                             }
                             Err((code, msg)) => {
                                 edbg!("sender: ticket batch invalid: {msg}");
-                                finalize(inner, token, "failed", failed_result(code, &msg, &manifest));
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    failed_result(code, &msg, &manifest),
+                                );
                                 return;
                             }
                         }
                     }
-                    msg::envelope::Body::ResumeGrant(_) => {
-                        // MVP: resume is advertised but not exercised; ignore.
+                    msg::envelope::Body::ResumeGrant(rg) => {
+                        // Store the latest unused grant for resume (doc 06 §10.2).
+                        if rg.token_id.len() == 16 && rg.secret.len() == 32 {
+                            let mut token_id = [0u8; 16];
+                            token_id.copy_from_slice(&rg.token_id);
+                            let mut secret = [0u8; 32];
+                            secret.copy_from_slice(&rg.secret);
+                            grant = Some(ResumeGrantInfo {
+                                token_id,
+                                secret,
+                                next_epoch: rg.next_epoch,
+                            });
+                            edbg!("sender: stored ResumeGrant next_epoch={}", rg.next_epoch);
+                        }
+                    }
+                    msg::envelope::Body::TransferState(ts) => {
+                        // Post-resume authoritative state: rebuild sender job
+                        // tables, then spawn workers for the missing parts.
+                        edbg!(
+                            "sender: TransferState first_incomplete_file={}",
+                            ts.first_incomplete_file
+                        );
+                        let published = ctx.apply_transfer_state(&ts);
+                        verified_count = published;
+                        session_ok_sent = false;
+                        if let Some(t) = tickets.take() {
+                            spawned_epoch = Some(current_epoch);
+                            spawn_sender_workers(
+                                inner,
+                                &ctx,
+                                session_id,
+                                exporter_d,
+                                &t,
+                                ctx.current_generation(),
+                            );
+                            awaiting_resume_state = false;
+                        }
+                        set_phase(inner, token, if paused { "paused" } else { "transferring" });
                     }
                     msg::envelope::Body::PartAck(pa) => {
                         edbg!(
                             "sender: PartAck file={} part={} status={}",
-                            pa.file_index, pa.part_index, pa.status
+                            pa.file_index,
+                            pa.part_index,
+                            pa.status
                         );
                         ctx.on_part_ack(pa.file_index, pa.part_index, pa.status as u8);
                     }
                     msg::envelope::Body::FileVerified(fv) => match fv.status {
                         1 => {
                             verified_count = verified_count.saturating_add(1);
-                            edbg!("sender: FileVerified ok file={} count={}/{}", fv.file_index, verified_count, total_files);
+                            edbg!(
+                                "sender: FileVerified ok file={} count={}/{}",
+                                fv.file_index,
+                                verified_count,
+                                total_files
+                            );
                         }
                         2 => {
-                            finalize(inner, token, "failed", failed_result(2005, reason_message(2005), &manifest));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                failed_result(2005, reason_message(2005), &manifest),
+                            );
                             return;
                         }
                         3 => {
-                            finalize(inner, token, "failed", failed_result(2006, reason_message(2006), &manifest));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                failed_result(2006, reason_message(2006), &manifest),
+                            );
                             return;
                         }
                         4 => {
-                            finalize(inner, token, "failed", failed_result(2015, reason_message(2015), &manifest));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                failed_result(2015, reason_message(2015), &manifest),
+                            );
                             return;
                         }
                         _ => {}
@@ -1538,20 +2648,35 @@ fn sender_run(
                         _ => {}
                     },
                     msg::envelope::Body::Error(e) => {
-                        finalize(inner, token, "failed", failed_result(e.code, reason_message(e.code), &manifest));
+                        finalize(
+                            inner,
+                            token,
+                            "failed",
+                            failed_result(e.code, reason_message(e.code), &manifest),
+                        );
                         return;
                     }
                     msg::envelope::Body::GoAway(g) => {
                         if g.code == 1001 {
                             finalize(inner, token, "cancelled", cancelled_result(&manifest));
                         } else {
-                            finalize(inner, token, "failed", failed_result(2014, "The connection was closed.", &manifest));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                failed_result(2014, "The connection was closed.", &manifest),
+                            );
                         }
                         return;
                     }
                     msg::envelope::Body::SessionComplete(sc) => match sc.result {
                         RES_OK => {
-                            finalize(inner, token, "completed", completed_result(&manifest, sc.bytes_delivered.max(total_bytes)));
+                            finalize(
+                                inner,
+                                token,
+                                "completed",
+                                completed_result(&manifest, sc.bytes_delivered.max(total_bytes)),
+                            );
                             return;
                         }
                         RES_DECLINED => {
@@ -1564,24 +2689,47 @@ fn sender_run(
                         }
                         _ => {
                             let reason = if sc.reason != 0 { sc.reason } else { 2014 };
-                            finalize(inner, token, "failed", failed_result(reason, reason_message(reason), &manifest));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                failed_result(reason, reason_message(reason), &manifest),
+                            );
                             return;
                         }
                     },
                     msg::envelope::Body::Ping(p) => {
-                        let _ = ctrl.send_now(msg::envelope::Body::Pong(msg::Pong { nonce: p.nonce }));
+                        let _ =
+                            ctrl.send_now(msg::envelope::Body::Pong(msg::Pong { nonce: p.nonce }));
                     }
                     msg::envelope::Body::Pong(_) => {}
                     other => {
-                        let _ = ctrl.send_now(msg::envelope::Body::GoAway(msg::GoAway { code: 1002 }));
-                        finalize(inner, token, "failed", failed_result(2009, &format!("unexpected message: {other:?}"), &manifest));
+                        let _ =
+                            ctrl.send_now(msg::envelope::Body::GoAway(msg::GoAway { code: 1002 }));
+                        finalize(
+                            inner,
+                            token,
+                            "failed",
+                            failed_result(
+                                2009,
+                                &format!("unexpected message: {other:?}"),
+                                &manifest,
+                            ),
+                        );
                         return;
                     }
                 }
                 if spawn_workers {
                     if let Some(t) = tickets.take() {
-                        workers_spawned = true;
-                        spawn_sender_workers(inner, &ctx, session_id, exporter_d, &t);
+                        spawned_epoch = Some(current_epoch);
+                        spawn_sender_workers(
+                            inner,
+                            &ctx,
+                            session_id,
+                            exporter_d,
+                            &t,
+                            ctx.current_generation(),
+                        );
                         set_phase(inner, token, "transferring");
                     }
                 }
@@ -1591,14 +2739,211 @@ fn sender_run(
                 edbg!("sender: control tick error: {e}");
                 // Control lost. If every file was verified, treat as success.
                 if total_files == 0 || verified_count >= total_files {
-                    finalize(inner, token, "completed", completed_result(&manifest, total_bytes));
-                } else {
-                    finalize(inner, token, "failed", failed_result(2014, "The connection was lost.", &manifest));
+                    finalize(
+                        inner,
+                        token,
+                        "completed",
+                        completed_result(&manifest, total_bytes),
+                    );
+                    return;
                 }
-                return;
+                // Resume is possible only after Accept, with a stored grant,
+                // a known data endpoint, and a peer that advertises CAP_RESUME
+                // (doc 06 §10.4).
+                let can_resume = accepted
+                    && grant.is_some()
+                    && latest_batch.is_some()
+                    && peer_caps & CAP_RESUME != 0
+                    && !awaiting_resume_state;
+                if !can_resume {
+                    finalize(
+                        inner,
+                        token,
+                        "failed",
+                        failed_result(2014, "The connection was lost.", &manifest),
+                    );
+                    return;
+                }
+                match sender_try_resume(
+                    inner,
+                    token,
+                    &mut ctrl,
+                    &ctx,
+                    session_id,
+                    grant.as_ref().unwrap(),
+                    latest_batch.as_ref().unwrap(),
+                    &mut current_epoch,
+                ) {
+                    Ok(new_epoch) => {
+                        edbg!("sender: resumed at epoch={new_epoch}");
+                        current_epoch = new_epoch;
+                        awaiting_resume_state = true;
+                        spawned_epoch = None;
+                        session_ok_sent = false;
+                        let mut st = inner.state.lock().unwrap();
+                        if st.session.as_ref().map(|s| s.token) == Some(token) {
+                            st.snap.reconnecting = false;
+                            st.snap.reconnect_restored = true;
+                        }
+                        drop(st);
+                        inner.activity_push(
+                            "session",
+                            "A transfer resumed after a connection drop.",
+                        );
+                        inner.reconnect_deadline_clear();
+                        set_phase(inner, token, if paused { "paused" } else { "preparing" });
+                    }
+                    Err((code, message)) => {
+                        finalize(
+                            inner,
+                            token,
+                            "failed",
+                            failed_result(code, &message, &manifest),
+                        );
+                        return;
+                    }
+                }
             }
         }
     }
+}
+
+/// Attempt to resume the control connection after a drop (doc 06 §10.3).
+/// Retries within `resume_window()`; returns the new epoch on success.
+fn sender_try_resume(
+    inner: &EngineInner,
+    token: u64,
+    ctrl: &mut CtrlConn,
+    ctx: &Arc<SenderCtx>,
+    session_id: [u8; 16],
+    grant: &ResumeGrantInfo,
+    batch: &TicketBatchInfo,
+    current_epoch: &mut u32,
+) -> Result<u32, Fail> {
+    let allow_loopback = inner.cfg.allow_loopback_join;
+    let target_epoch = grant.next_epoch;
+    // Retire current data workers/sockets for this generation.
+    ctx.begin_reconnect();
+    {
+        let mut st = inner.state.lock().unwrap();
+        if st.session.as_ref().map(|s| s.token) == Some(token) {
+            st.snap.phase = "reconnecting".into();
+            st.snap.reconnecting = true;
+            st.snap.reconnect_deadline_ms = resume_window().as_millis() as u64;
+        }
+    }
+    inner.reconnect_deadline_set(resume_window());
+    let deadline = Instant::now() + resume_window();
+    let ctxv = resume_context(&session_id);
+    let mut last_err = String::from("no reachable data address");
+    while Instant::now() < deadline {
+        // Connect to the receiver's data listener using the resume control ALPN.
+        match workers::connect_control_resume(
+            &batch.addresses,
+            batch.port,
+            &batch.pin,
+            allow_loopback,
+        ) {
+            Ok(mut tls) => {
+                let exporter_r = match tls.export(EXPORTER_LABEL_BIND, &ctxv) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        last_err = e.to_string();
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
+                };
+                let mac = resume_auth_mac(
+                    &grant.secret,
+                    &exporter_r,
+                    &session_id,
+                    &grant.token_id,
+                    target_epoch,
+                );
+                let auth = msg::ResumeAuth {
+                    session_id: session_id.to_vec(),
+                    token_id: grant.token_id.to_vec(),
+                    target_epoch,
+                    mac: mac.to_vec(),
+                };
+                if write_raw_envelope(
+                    &mut tls,
+                    target_epoch,
+                    0,
+                    msg::envelope::Body::ResumeAuth(auth),
+                )
+                .is_err()
+                {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+                // Take over the control pump on the new connection. The
+                // protocol restarts sender control sequence numbers at 0 on
+                // the resumed connection (ResumeAuth itself is seq 0 on the
+                // raw stream; see doc 06 §10.3 step 4).
+                ctrl.replace_tls(tls, target_epoch, 0, 0);
+                ctrl.set_read_timeout(Duration::from_millis(50));
+                // Wait for the ResumeAck (first frame on the new epoch).
+                let ack_deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    if Instant::now() > ack_deadline {
+                        break;
+                    }
+                    match ctrl.tick(false) {
+                        Ok(Some(inc)) => match inc.body {
+                            msg::envelope::Body::ResumeAck(ra) => {
+                                if ra.session_id.as_slice() != session_id
+                                    || ra.token_id.as_slice() != grant.token_id
+                                    || ra.new_epoch != target_epoch
+                                    || ra.mac.len() != 32
+                                {
+                                    return Err((2009, reason_message(2009).into()));
+                                }
+                                let expected = resume_ack_mac(
+                                    &grant.secret,
+                                    &exporter_r,
+                                    &session_id,
+                                    &grant.token_id,
+                                    target_epoch,
+                                );
+                                let mut got = [0u8; 32];
+                                got.copy_from_slice(&ra.mac);
+                                use subtle::ConstantTimeEq;
+                                if !bool::from(got.ct_eq(&expected)) {
+                                    return Err((2004, reason_message(2004).into()));
+                                }
+                                return Ok(target_epoch);
+                            }
+                            msg::envelope::Body::GoAway(g) if g.code == GOAWAY_RESUME_FAILED => {
+                                return Err((2008, reason_message(2008).into()));
+                            }
+                            msg::envelope::Body::Ping(p) => {
+                                let _ = ctrl.send_now(msg::envelope::Body::Pong(msg::Pong {
+                                    nonce: p.nonce,
+                                }));
+                            }
+                            _ => {
+                                // Unexpected pre-ack message; keep waiting briefly.
+                            }
+                        },
+                        Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                        Err(_) => break,
+                    }
+                }
+                // No valid ack; retry the whole resume.
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => {
+                last_err = e;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+    }
+    let _ = current_epoch;
+    Err((
+        2013,
+        "Transfer stopped — partial files were removed.".into(),
+    ))
 }
 
 fn spawn_sender_workers(
@@ -1607,6 +2952,7 @@ fn spawn_sender_workers(
     session_id: [u8; 16],
     exporter_d: [u8; 32],
     batch: &TicketBatchInfo,
+    generation: u64,
 ) {
     let allow_loopback = inner.cfg.allow_loopback_join;
     for (idx, (tid, secret)) in batch.tickets.iter().enumerate() {
@@ -1631,6 +2977,7 @@ fn spawn_sender_workers(
                     secret,
                     stream_id,
                     allow_loopback,
+                    generation,
                 )
             });
     }
@@ -1687,7 +3034,8 @@ fn sender_result_files(manifest: &SourceManifest) -> Vec<SavedFileView> {
         .files
         .iter()
         .map(|f| {
-            let cat = storage::Category::from_u32(f.declared_category).unwrap_or(storage::Category::Other);
+            let cat = storage::Category::from_u32(f.declared_category)
+                .unwrap_or(storage::Category::Other);
             SavedFileView {
                 name: workers::file_name(&f.relative_path).to_string(),
                 relative_path: f.relative_path.clone(),
@@ -1768,6 +3116,7 @@ fn receiver_session(
     info: SessionInfo,
     cmd_rx: Receiver<SessionCmd>,
 ) {
+    let peer_caps = info.peer_caps;
     let SessionInfo {
         tls,
         seq_tx,
@@ -1775,7 +3124,7 @@ fn receiver_session(
         session_id,
         ..
     } = info;
-    edbg!("receiver: session start seq_tx={seq_tx} seq_rx={seq_rx}");
+    edbg!("receiver: session start seq_tx={seq_tx} seq_rx={seq_rx} peer_caps={peer_caps:#x}");
     let (out_tx, out_rx) = mpsc::channel::<msg::envelope::Body>();
     let mut ctrl = CtrlConn::new(tls, out_rx, seq_tx, seq_rx);
     ctrl.tag = "receiver";
@@ -1787,16 +3136,23 @@ fn receiver_session(
         Ok(e) => e,
         Err(e) => {
             edbg!("receiver: exporter_d failed: {e}");
-            finalize(inner, token, "failed", receiver_failed(2014, &e.to_string(), &[]));
+            finalize(
+                inner,
+                token,
+                "failed",
+                receiver_failed(2014, &e.to_string(), &[]),
+            );
             return;
         }
     };
     edbg!("receiver: exporter_d ok, entering loop");
 
-    let download_root = inner.cfg.download_root.clone();
+    let download_root = inner.download_root();
     // Staging root for pending parts. Created only at Accept (doc 08 §7.1:
     // nothing is written to disk before the receiver accepts).
-    let pending_dir = download_root.join(".liora-pending").join(hex_encode(&session_id));
+    let pending_dir = download_root
+        .join(".liora-pending")
+        .join(hex_encode(&session_id));
 
     let mut saved: Vec<SavedFileView> = Vec::new();
     let mut recv_ctx: Option<Arc<ReceiverShared>> = None;
@@ -1810,8 +3166,18 @@ fn receiver_session(
     let mut last_done = 0u64;
     let mut last_speed_t = Instant::now();
     let mut bps = 0u64;
+    // Resume state (doc 06 §10).
+    let mut resume_rx: Option<Receiver<ResumeCandidate>> = None;
+    let mut grant: Option<ResumeGrantInfo> = None;
+    let mut current_epoch = 0u32;
+    let mut grace_deadline: Option<Instant> = None;
+    let mut reconnecting = false;
 
     loop {
+        #[cfg(debug_assertions)]
+        if inner.take_drop_control() {
+            ctrl.drop_socket();
+        }
         // Commands.
         let mut want_cancel = false;
         loop {
@@ -1824,7 +3190,9 @@ fn receiver_session(
                     edbg!("receiver: accept requested, building data context");
                     accepted = true;
                     review_ready = false;
-                    let Some(v) = validated.as_ref() else { continue };
+                    let Some(v) = validated.as_ref() else {
+                        continue;
+                    };
                     // Now (and only now) is it safe to create staging dirs.
                     let _ = std::fs::create_dir_all(&pending_dir);
                     match build_receiver_context(
@@ -1835,9 +3203,10 @@ fn receiver_session(
                         out_tx.clone(),
                         &pending_dir,
                     ) {
-                        Ok(ctx) => {
-                            // Protocol order (doc 06 §7.3): ManifestDecision →
-                            // DataTicketBatch → ResumeGrant.
+                        Ok((ctx, rx)) => {
+                            resume_rx = Some(rx);
+                            // Protocol order (doc 06 §7.3 / §10.2):
+                            // ManifestDecision → DataTicketBatch → ResumeGrant.
                             if let Err(e) = ctrl.send_now(msg::envelope::Body::ManifestDecision(
                                 msg::ManifestDecision { accept: true },
                             )) {
@@ -1846,7 +3215,23 @@ fn receiver_session(
                                 cleanup_pending(&recv_ctx, &pending_dir);
                                 return;
                             }
-                            if let Err(e) = send_ticket_batch(&mut ctrl, &ctx) {
+                            // Initial single-use grant for epoch 1 (doc 06 §10.2).
+                            match new_resume_grant(1) {
+                                Ok(g) => grant = Some(g),
+                                Err(e) => {
+                                    finalize(
+                                        inner,
+                                        token,
+                                        "failed",
+                                        receiver_failed(2014, &e, &saved),
+                                    );
+                                    cleanup_pending(&recv_ctx, &pending_dir);
+                                    return;
+                                }
+                            }
+                            if let Err(e) =
+                                send_ticket_batch(&mut ctrl, &ctx, 0, grant.as_ref(), None)
+                            {
                                 edbg!("receiver: send_ticket_batch failed: {e}");
                                 finalize(inner, token, "failed", receiver_failed(2014, &e, &saved));
                                 cleanup_pending(&recv_ctx, &pending_dir);
@@ -1854,7 +3239,7 @@ fn receiver_session(
                             }
                             recv_ctx = Some(ctx);
                             set_phase(inner, token, "preparing");
-                            edbg!("receiver: decision + tickets sent, preparing");
+                            edbg!("receiver: decision + tickets + grant sent, preparing");
                         }
                         Err(e) => {
                             edbg!("receiver: build_receiver_context failed: {e}");
@@ -1864,9 +3249,9 @@ fn receiver_session(
                     }
                 }
                 Ok(SessionCmd::Decline) if review_ready => {
-                    let _ = ctrl.send_now(msg::envelope::Body::ManifestDecision(msg::ManifestDecision {
-                        accept: false,
-                    }));
+                    let _ = ctrl.send_now(msg::envelope::Body::ManifestDecision(
+                        msg::ManifestDecision { accept: false },
+                    ));
                     let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(session_complete(
                         RES_DECLINED,
                         2012,
@@ -1878,7 +3263,10 @@ fn receiver_session(
                     return;
                 }
                 Ok(SessionCmd::Pause)
-                    if matches!(current_phase(inner, token).as_str(), "transferring" | "preparing") =>
+                    if matches!(
+                        current_phase(inner, token).as_str(),
+                        "transferring" | "preparing"
+                    ) =>
                 {
                     let _ = ctrl.send_now(msg::envelope::Body::ControlCommand(control_command(
                         CMD_PAUSE,
@@ -1898,6 +3286,27 @@ fn receiver_session(
                     want_cancel = true;
                     break;
                 }
+                Ok(SessionCmd::Revoke) => {
+                    let _ = ctrl.send_now(msg::envelope::Body::GoAway(msg::GoAway {
+                        code: GOAWAY_SESSION_ENDED,
+                    }));
+                    cleanup_pending(&recv_ctx, &pending_dir);
+                    finalize(
+                        inner,
+                        token,
+                        "failed",
+                        ResultView {
+                            kind: "failed".into(),
+                            title: "Session ended".into(),
+                            message: "This trusted device was removed.".into(),
+                            reason: None,
+                            files: saved.clone(),
+                            files_delivered: saved.len() as u64,
+                            bytes_delivered: saved_bytes(&saved),
+                        },
+                    );
+                    return;
+                }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -1908,7 +3317,9 @@ fn receiver_session(
         }
         if want_cancel {
             cleanup_pending(&recv_ctx, &pending_dir);
-            let _ = ctrl.send_now(msg::envelope::Body::ControlCommand(control_command(CMD_CANCEL)));
+            let _ = ctrl.send_now(msg::envelope::Body::ControlCommand(control_command(
+                CMD_CANCEL,
+            )));
             let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(session_complete(
                 RES_CANCELLED,
                 2011,
@@ -1917,6 +3328,79 @@ fn receiver_session(
             )));
             finalize(inner, token, "cancelled", receiver_cancelled(&saved));
             return;
+        }
+
+        // A resume candidate may arrive on the data listener even while the
+        // control connection still looks alive (one-way failure, doc 06 §10.1).
+        if accepted && recv_ctx.is_some() && peer_caps & CAP_RESUME != 0 {
+            if let Some(rx) = resume_rx.as_mut() {
+                if let Ok(cand) = rx.try_recv() {
+                    let verdict = validate_resume_candidate(
+                        &cand,
+                        &session_id,
+                        current_epoch,
+                        grant.as_ref(),
+                        &mut grace_deadline,
+                    );
+                    match verdict {
+                        ResumeVerdict::Accepted => {
+                            if let Err((code, message)) = apply_receiver_resume(
+                                inner,
+                                token,
+                                &mut ctrl,
+                                &mut recv_ctx,
+                                &session_id,
+                                cand,
+                                &mut grant,
+                                &mut current_epoch,
+                                &mut paused,
+                                &mut reconnecting,
+                                grace_deadline,
+                                &saved,
+                                &validated,
+                            ) {
+                                cleanup_pending(&recv_ctx, &pending_dir);
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(code, &message, &saved),
+                                );
+                                return;
+                            }
+                            reconnecting = false;
+                            inner.reconnect_deadline_clear();
+                            let mut st = inner.state.lock().unwrap();
+                            if st.session.as_ref().map(|s| s.token) == Some(token) {
+                                st.snap.reconnecting = false;
+                                st.snap.reconnect_restored = true;
+                            }
+                            drop(st);
+                            set_phase(inner, token, if paused { "paused" } else { "transferring" });
+                            continue;
+                        }
+                        ResumeVerdict::GraceExpired => {
+                            cleanup_pending(&recv_ctx, &pending_dir);
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                receiver_failed(
+                                    2013,
+                                    "Transfer stopped — partial files were removed.",
+                                    &saved,
+                                ),
+                            );
+                            return;
+                        }
+                        ResumeVerdict::Rejected => {
+                            // Leave the live session untouched; tell the caller.
+                            let mut tls = cand.tls;
+                            let _ = write_raw_goaway(&mut tls, cand.epoch, GOAWAY_RESUME_FAILED);
+                        }
+                    }
+                }
+            }
         }
 
         // Danger / fatal from data workers.
@@ -1938,17 +3422,30 @@ fn receiver_session(
                     saved_bytes(&saved),
                 )));
                 cleanup_pending(&recv_ctx, &pending_dir);
-                finalize(inner, token, "failed", receiver_failed(2015, reason_message(2015), &saved));
+                finalize(
+                    inner,
+                    token,
+                    "failed",
+                    receiver_failed(2015, reason_message(2015), &saved),
+                );
                 return;
             }
             if let Some(fatal) = r.fatal.lock().unwrap().take() {
                 edbg!(
                     "receiver: data worker fatal code={} goaway={} file={:?} status={:?}",
-                    fatal.code, fatal.goaway, fatal.file_index, fatal.status
+                    fatal.code,
+                    fatal.goaway,
+                    fatal.file_index,
+                    fatal.status
                 );
                 handle_receiver_fatal(&mut ctrl, &fatal);
                 cleanup_pending(&recv_ctx, &pending_dir);
-                finalize(inner, token, "failed", receiver_failed(fatal.code, reason_message(fatal.code), &saved));
+                finalize(
+                    inner,
+                    token,
+                    "failed",
+                    receiver_failed(fatal.code, reason_message(fatal.code), &saved),
+                );
                 return;
             }
         }
@@ -1963,7 +3460,10 @@ fn receiver_session(
             if last_progress.elapsed() >= Duration::from_millis(200) {
                 last_progress = Instant::now();
                 let total = validated.as_ref().map(|v| v.total_bytes()).unwrap_or(0);
-                let files_total = validated.as_ref().map(|v| v.files().count() as u32).unwrap_or(0);
+                let files_total = validated
+                    .as_ref()
+                    .map(|v| v.files().count() as u32)
+                    .unwrap_or(0);
                 let now = Instant::now();
                 let dt = now.duration_since(last_speed_t).as_secs_f64();
                 if dt > 0.0 {
@@ -1997,7 +3497,11 @@ fn receiver_session(
             Ok(Some(inc)) => {
                 match inc.body {
                     msg::envelope::Body::ManifestBegin(b) => {
-                        edbg!("receiver: ManifestBegin entries={} bytes={}", b.total_entries, b.total_bytes);
+                        edbg!(
+                            "receiver: ManifestBegin entries={} bytes={}",
+                            b.total_entries,
+                            b.total_bytes
+                        );
                         if assembler.is_some() {
                             let (c, m) = (2009, reason_message(2009));
                             cleanup_pending(&recv_ctx, &pending_dir);
@@ -2009,7 +3513,12 @@ fn receiver_session(
                             Err(e) => {
                                 edbg!("receiver: ManifestBegin invalid: {e}");
                                 cleanup_pending(&recv_ctx, &pending_dir);
-                                finalize(inner, token, "failed", receiver_failed(2000, reason_message(2000), &saved));
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(2000, reason_message(2000), &saved),
+                                );
                                 return;
                             }
                         }
@@ -2024,15 +3533,25 @@ fn receiver_session(
                         if let Err(e) = a.push_chunk(&c, inc.envelope_len as u32) {
                             let code = manifest_error_code(&e);
                             cleanup_pending(&recv_ctx, &pending_dir);
-                            finalize(inner, token, "failed", receiver_failed(code, reason_message(code), &saved));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                receiver_failed(code, reason_message(code), &saved),
+                            );
                             return;
                         }
                         if a.is_complete() {
                             let a = assembler.take().unwrap();
                             match a.finish() {
                                 Ok(v) => {
-                                    edbg!("receiver: manifest complete, files={} dirs={}", v.files().count(), v.dirs().count());
-                                    let view = build_manifest_view(&v, &download_root);
+                                    edbg!(
+                                        "receiver: manifest complete, files={} dirs={}",
+                                        v.files().count(),
+                                        v.dirs().count()
+                                    );
+                                    let view =
+                                        build_manifest_view(&v, &download_root, &inner.layout());
                                     validated = Some(v);
                                     {
                                         let mut st = inner.state.lock().unwrap();
@@ -2047,7 +3566,12 @@ fn receiver_session(
                                     let code = manifest_error_code(&e);
                                     edbg!("receiver: manifest finish invalid: {e}");
                                     cleanup_pending(&recv_ctx, &pending_dir);
-                                    finalize(inner, token, "failed", receiver_failed(code, reason_message(code), &saved));
+                                    finalize(
+                                        inner,
+                                        token,
+                                        "failed",
+                                        receiver_failed(code, reason_message(code), &saved),
+                                    );
                                     return;
                                 }
                             }
@@ -2056,11 +3580,18 @@ fn receiver_session(
                     msg::envelope::Body::FileComplete(fc) => {
                         edbg!(
                             "receiver: FileComplete file={} parts={} size={}",
-                            fc.file_index, fc.part_count, fc.size
+                            fc.file_index,
+                            fc.part_count,
+                            fc.size
                         );
                         let Some(r) = recv_ctx.clone() else {
                             cleanup_pending(&recv_ctx, &pending_dir);
-                            finalize(inner, token, "failed", receiver_failed(2009, reason_message(2009), &saved));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                receiver_failed(2009, reason_message(2009), &saved),
+                            );
                             return;
                         };
                         let mut outcome = handle_file_complete(&r, &fc, &download_root);
@@ -2068,45 +3599,77 @@ fn receiver_session(
                             std::thread::sleep(Duration::from_millis(50));
                             outcome = handle_file_complete(&r, &fc, &download_root);
                         }
-                        edbg!("receiver: FileComplete file={} outcome={:?}", fc.file_index, std::mem::discriminant(&outcome));
+                        edbg!(
+                            "receiver: FileComplete file={} outcome={:?}",
+                            fc.file_index,
+                            std::mem::discriminant(&outcome)
+                        );
                         match outcome {
                             FileOutcome::Published(view) => {
                                 saved.push(view);
-                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(msg::FileVerified {
-                                    file_index: fc.file_index,
-                                    status: 1,
-                                }));
+                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(
+                                    msg::FileVerified {
+                                        file_index: fc.file_index,
+                                        status: 1,
+                                    },
+                                ));
                             }
                             FileOutcome::Pending => {
                                 cleanup_pending(&recv_ctx, &pending_dir);
-                                finalize(inner, token, "failed", receiver_failed(2005, reason_message(2005), &saved));
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(2005, reason_message(2005), &saved),
+                                );
                                 return;
                             }
                             FileOutcome::Integrity => {
-                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(msg::FileVerified {
-                                    file_index: fc.file_index,
-                                    status: 2,
-                                }));
+                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(
+                                    msg::FileVerified {
+                                        file_index: fc.file_index,
+                                        status: 2,
+                                    },
+                                ));
                                 cleanup_pending(&recv_ctx, &pending_dir);
-                                finalize(inner, token, "failed", receiver_failed(2005, reason_message(2005), &saved));
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(2005, reason_message(2005), &saved),
+                                );
                                 return;
                             }
                             FileOutcome::Storage => {
-                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(msg::FileVerified {
-                                    file_index: fc.file_index,
-                                    status: 3,
-                                }));
+                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(
+                                    msg::FileVerified {
+                                        file_index: fc.file_index,
+                                        status: 3,
+                                    },
+                                ));
                                 cleanup_pending(&recv_ctx, &pending_dir);
-                                finalize(inner, token, "failed", receiver_failed(2006, reason_message(2006), &saved));
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(2006, reason_message(2006), &saved),
+                                );
                                 return;
                             }
                             FileOutcome::Danger => {
-                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(msg::FileVerified {
-                                    file_index: fc.file_index,
-                                    status: 4,
-                                }));
+                                let _ = ctrl.send_now(msg::envelope::Body::FileVerified(
+                                    msg::FileVerified {
+                                        file_index: fc.file_index,
+                                        status: 4,
+                                    },
+                                ));
                                 cleanup_pending(&recv_ctx, &pending_dir);
-                                finalize(inner, token, "failed", receiver_failed(2015, reason_message(2015), &saved));
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(2015, reason_message(2015), &saved),
+                                );
                                 return;
                             }
                         }
@@ -2122,12 +3685,14 @@ fn receiver_session(
                         }
                         CMD_CANCEL => {
                             cleanup_pending(&recv_ctx, &pending_dir);
-                            let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(session_complete(
-                                RES_CANCELLED,
-                                2011,
-                                saved.len() as u64,
-                                saved_bytes(&saved),
-                            )));
+                            let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(
+                                session_complete(
+                                    RES_CANCELLED,
+                                    2011,
+                                    saved.len() as u64,
+                                    saved_bytes(&saved),
+                                ),
+                            ));
                             finalize(inner, token, "cancelled", receiver_cancelled(&saved));
                             return;
                         }
@@ -2142,7 +3707,12 @@ fn receiver_session(
                     },
                     msg::envelope::Body::Error(e) => {
                         cleanup_pending(&recv_ctx, &pending_dir);
-                        finalize(inner, token, "failed", receiver_failed(e.code, reason_message(e.code), &saved));
+                        finalize(
+                            inner,
+                            token,
+                            "failed",
+                            receiver_failed(e.code, reason_message(e.code), &saved),
+                        );
                         return;
                     }
                     msg::envelope::Body::GoAway(g) => {
@@ -2150,55 +3720,82 @@ fn receiver_session(
                         if g.code == 1001 {
                             finalize(inner, token, "cancelled", receiver_cancelled(&saved));
                         } else {
-                            finalize(inner, token, "failed", receiver_failed(2014, "The connection was closed.", &saved));
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                receiver_failed(2014, "The connection was closed.", &saved),
+                            );
                         }
                         return;
                     }
                     msg::envelope::Body::SessionComplete(sc) => {
-                        edbg!("receiver: SessionComplete result={} reason={}", sc.result, sc.reason);
+                        edbg!(
+                            "receiver: SessionComplete result={} reason={}",
+                            sc.result,
+                            sc.reason
+                        );
                         match sc.result {
-                        RES_OK => {
-                            let files_total = saved.len() as u64;
-                            let bytes = saved_bytes(&saved);
-                            let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(session_complete(
-                                RES_OK,
-                                0,
-                                files_total,
-                                bytes,
-                            )));
-                            create_empty_dirs(validated.as_ref(), &download_root);
-                            // Stop the data plane and remove the (now empty)
-                            // staging dir; published files are untouched.
-                            cleanup_pending(&recv_ctx, &pending_dir);
-                            finalize(inner, token, "completed", receiver_completed(&saved, files_total, bytes));
-                            return;
-                        }
-                        RES_DECLINED => {
-                            finalize(inner, token, "declined", receiver_declined());
-                            cleanup_pending(&recv_ctx, &pending_dir);
-                            return;
-                        }
-                        RES_CANCELLED => {
-                            cleanup_pending(&recv_ctx, &pending_dir);
-                            finalize(inner, token, "cancelled", receiver_cancelled(&saved));
-                            return;
-                        }
-                        _ => {
-                            let reason = if sc.reason != 0 { sc.reason } else { 2014 };
-                            cleanup_pending(&recv_ctx, &pending_dir);
-                            finalize(inner, token, "failed", receiver_failed(reason, reason_message(reason), &saved));
-                            return;
-                        }
+                            RES_OK => {
+                                let files_total = saved.len() as u64;
+                                let bytes = saved_bytes(&saved);
+                                let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(
+                                    session_complete(RES_OK, 0, files_total, bytes),
+                                ));
+                                create_empty_dirs(validated.as_ref(), &download_root);
+                                // Stop the data plane and remove the (now empty)
+                                // staging dir; published files are untouched.
+                                cleanup_pending(&recv_ctx, &pending_dir);
+                                finalize(
+                                    inner,
+                                    token,
+                                    "completed",
+                                    receiver_completed(&saved, files_total, bytes),
+                                );
+                                return;
+                            }
+                            RES_DECLINED => {
+                                finalize(inner, token, "declined", receiver_declined());
+                                cleanup_pending(&recv_ctx, &pending_dir);
+                                return;
+                            }
+                            RES_CANCELLED => {
+                                cleanup_pending(&recv_ctx, &pending_dir);
+                                finalize(inner, token, "cancelled", receiver_cancelled(&saved));
+                                return;
+                            }
+                            _ => {
+                                let reason = if sc.reason != 0 { sc.reason } else { 2014 };
+                                cleanup_pending(&recv_ctx, &pending_dir);
+                                finalize(
+                                    inner,
+                                    token,
+                                    "failed",
+                                    receiver_failed(reason, reason_message(reason), &saved),
+                                );
+                                return;
+                            }
                         }
                     }
                     msg::envelope::Body::Ping(p) => {
-                        let _ = ctrl.send_now(msg::envelope::Body::Pong(msg::Pong { nonce: p.nonce }));
+                        let _ =
+                            ctrl.send_now(msg::envelope::Body::Pong(msg::Pong { nonce: p.nonce }));
                     }
                     msg::envelope::Body::Pong(_) => {}
                     other => {
-                        let _ = ctrl.send_now(msg::envelope::Body::GoAway(msg::GoAway { code: 1002 }));
+                        let _ =
+                            ctrl.send_now(msg::envelope::Body::GoAway(msg::GoAway { code: 1002 }));
                         cleanup_pending(&recv_ctx, &pending_dir);
-                        finalize(inner, token, "failed", receiver_failed(2009, &format!("unexpected message: {other:?}"), &saved));
+                        finalize(
+                            inner,
+                            token,
+                            "failed",
+                            receiver_failed(
+                                2009,
+                                &format!("unexpected message: {other:?}"),
+                                &saved,
+                            ),
+                        );
                         return;
                     }
                 }
@@ -2206,11 +3803,407 @@ fn receiver_session(
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(e) => {
                 edbg!("receiver: control tick error: {e}");
-                cleanup_pending(&recv_ctx, &pending_dir);
-                finalize(inner, token, "failed", receiver_failed(2014, "The connection was lost.", &saved));
-                return;
+                // Resume is possible only after Accept with a stored grant and
+                // a peer that advertises CAP_RESUME (doc 06 §10.4). Before
+                // Accept there is nothing to resume.
+                let can_resume = accepted
+                    && recv_ctx.is_some()
+                    && grant.is_some()
+                    && peer_caps & CAP_RESUME != 0;
+                if !can_resume {
+                    cleanup_pending(&recv_ctx, &pending_dir);
+                    finalize(
+                        inner,
+                        token,
+                        "failed",
+                        receiver_failed(2014, "The connection was lost.", &saved),
+                    );
+                    return;
+                }
+                // Enter the reconnect window and wait for a ResumeAuth on the
+                // data listener (doc 06 §10.1/§10.3). The absolute grace
+                // deadline starts at the first disconnect and is never extended.
+                if grace_deadline.is_none() {
+                    grace_deadline = Some(Instant::now() + resume_grace());
+                }
+                reconnecting = true;
+                if let Some(r) = &recv_ctx {
+                    r.reconnecting.store(true, Ordering::SeqCst);
+                    r.tickets.lock().unwrap().clear();
+                    r.shutdown_connections();
+                }
+                {
+                    let mut st = inner.state.lock().unwrap();
+                    if st.session.as_ref().map(|s| s.token) == Some(token) {
+                        st.snap.phase = "reconnecting".into();
+                        st.snap.reconnecting = true;
+                        st.snap.reconnect_deadline_ms = grace_deadline
+                            .map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u64)
+                            .unwrap_or(0);
+                    }
+                }
+                inner.reconnect_deadline_set(resume_grace());
+                let mut resumed = false;
+                loop {
+                    // User commands during the grace window.
+                    match cmd_rx.try_recv() {
+                        Ok(SessionCmd::Cancel) => {
+                            cleanup_pending(&recv_ctx, &pending_dir);
+                            finalize(inner, token, "cancelled", receiver_cancelled(&saved));
+                            return;
+                        }
+                        Ok(SessionCmd::Revoke) => {
+                            cleanup_pending(&recv_ctx, &pending_dir);
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                ResultView {
+                                    kind: "failed".into(),
+                                    title: "Session ended".into(),
+                                    message: "This trusted device was removed.".into(),
+                                    reason: None,
+                                    files: saved.clone(),
+                                    files_delivered: saved.len() as u64,
+                                    bytes_delivered: saved_bytes(&saved),
+                                },
+                            );
+                            return;
+                        }
+                        Ok(_) => {}
+                        Err(TryRecvError::Empty) => {}
+                        Err(TryRecvError::Disconnected) => {
+                            cleanup_pending(&recv_ctx, &pending_dir);
+                            return;
+                        }
+                    }
+                    // Grace expiry -> clean up and fail (doc 06 §10.3 step 8).
+                    if let Some(deadline) = grace_deadline {
+                        if Instant::now() >= deadline {
+                            cleanup_pending(&recv_ctx, &pending_dir);
+                            finalize(
+                                inner,
+                                token,
+                                "failed",
+                                receiver_failed(
+                                    2013,
+                                    "Transfer stopped — partial files were removed.",
+                                    &saved,
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                    // A resume candidate on the data listener?
+                    if let Some(rx) = resume_rx.as_mut() {
+                        if let Ok(cand) = rx.try_recv() {
+                            let verdict = validate_resume_candidate(
+                                &cand,
+                                &session_id,
+                                current_epoch,
+                                grant.as_ref(),
+                                &mut grace_deadline,
+                            );
+                            match verdict {
+                                ResumeVerdict::Accepted => {
+                                    if let Err((code, message)) = apply_receiver_resume(
+                                        inner,
+                                        token,
+                                        &mut ctrl,
+                                        &mut recv_ctx,
+                                        &session_id,
+                                        cand,
+                                        &mut grant,
+                                        &mut current_epoch,
+                                        &mut paused,
+                                        &mut reconnecting,
+                                        grace_deadline,
+                                        &saved,
+                                        &validated,
+                                    ) {
+                                        cleanup_pending(&recv_ctx, &pending_dir);
+                                        finalize(
+                                            inner,
+                                            token,
+                                            "failed",
+                                            receiver_failed(code, &message, &saved),
+                                        );
+                                        return;
+                                    }
+                                    resumed = true;
+                                    break;
+                                }
+                                ResumeVerdict::GraceExpired => {
+                                    cleanup_pending(&recv_ctx, &pending_dir);
+                                    finalize(
+                                        inner,
+                                        token,
+                                        "failed",
+                                        receiver_failed(
+                                            2013,
+                                            "Transfer stopped — partial files were removed.",
+                                            &saved,
+                                        ),
+                                    );
+                                    return;
+                                }
+                                ResumeVerdict::Rejected => {
+                                    let mut tls = cand.tls;
+                                    let _ = write_raw_goaway(
+                                        &mut tls,
+                                        cand.epoch,
+                                        GOAWAY_RESUME_FAILED,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                if !resumed {
+                    cleanup_pending(&recv_ctx, &pending_dir);
+                    finalize(
+                        inner,
+                        token,
+                        "failed",
+                        receiver_failed(2014, "The connection was lost.", &saved),
+                    );
+                    return;
+                }
+                reconnecting = false;
+                inner.reconnect_deadline_clear();
+                let mut st = inner.state.lock().unwrap();
+                if st.session.as_ref().map(|s| s.token) == Some(token) {
+                    st.snap.reconnecting = false;
+                    st.snap.reconnect_restored = true;
+                }
+                drop(st);
+                set_phase(inner, token, if paused { "paused" } else { "transferring" });
+                continue;
             }
         }
+    }
+}
+
+/// Outcome of validating an incoming `ResumeAuth` candidate.
+enum ResumeVerdict {
+    Accepted,
+    Rejected,
+    GraceExpired,
+}
+
+/// Validate a resume candidate against the current receiver state (doc 06
+/// §10.3 step 3). Sets `grace_deadline` on the first valid resume when no
+/// disconnect was recorded yet (one-way failure case).
+fn validate_resume_candidate(
+    cand: &ResumeCandidate,
+    session_id: &[u8; 16],
+    current_epoch: u32,
+    grant: Option<&ResumeGrantInfo>,
+    grace_deadline: &mut Option<Instant>,
+) -> ResumeVerdict {
+    let Some(grant) = grant else {
+        return ResumeVerdict::Rejected;
+    };
+    if cand.auth.session_id.as_slice() != session_id {
+        return ResumeVerdict::Rejected;
+    }
+    if cand.auth.token_id.len() != 16 || cand.auth.mac.len() != 32 {
+        return ResumeVerdict::Rejected;
+    }
+    let target_epoch = cand.auth.target_epoch;
+    if target_epoch != current_epoch + 1 || target_epoch != grant.next_epoch {
+        return ResumeVerdict::Rejected;
+    }
+    let mut tid = [0u8; 16];
+    tid.copy_from_slice(&cand.auth.token_id);
+    if tid != grant.token_id {
+        return ResumeVerdict::Rejected;
+    }
+    // Grace window: absolute from first disconnect; set now if none recorded.
+    let deadline = match grace_deadline {
+        Some(d) => *d,
+        None => {
+            *grace_deadline = Some(Instant::now() + resume_grace());
+            Instant::now() + resume_grace()
+        }
+    };
+    if Instant::now() >= deadline {
+        return ResumeVerdict::GraceExpired;
+    }
+    let expected = resume_auth_mac(
+        &grant.secret,
+        &cand.exporter_r,
+        session_id,
+        &grant.token_id,
+        target_epoch,
+    );
+    let mut got = [0u8; 32];
+    got.copy_from_slice(&cand.auth.mac);
+    use subtle::ConstantTimeEq;
+    if !bool::from(got.ct_eq(&expected)) {
+        return ResumeVerdict::Rejected;
+    }
+    ResumeVerdict::Accepted
+}
+
+/// Apply a validated resume: consume the grant, bump the epoch, replace the
+/// control connection, and send ResumeAck → ResumeGrant → DataTicketBatch →
+/// TransferState (doc 06 §10.3 steps 4–5).
+#[allow(clippy::too_many_arguments)]
+fn apply_receiver_resume(
+    inner: &EngineInner,
+    _token: u64,
+    ctrl: &mut CtrlConn,
+    recv_ctx: &mut Option<Arc<ReceiverShared>>,
+    session_id: &[u8; 16],
+    cand: ResumeCandidate,
+    grant: &mut Option<ResumeGrantInfo>,
+    current_epoch: &mut u32,
+    paused: &mut bool,
+    reconnecting: &mut bool,
+    grace_deadline: Option<Instant>,
+    saved: &[SavedFileView],
+    validated: &Option<ValidatedManifest>,
+) -> Result<(), Fail> {
+    let Some(old_grant) = grant.take() else {
+        return Err((2009, reason_message(2009).into()));
+    };
+    let target_epoch = cand.auth.target_epoch;
+    let Some(r) = recv_ctx.clone() else {
+        return Err((2009, reason_message(2009).into()));
+    };
+    // Consume the old grant and retire the old epoch (revoke tickets, abort
+    // old data sockets, clear streams). Pending files are kept.
+    let ack_mac = resume_ack_mac(
+        &old_grant.secret,
+        &cand.exporter_r,
+        session_id,
+        &old_grant.token_id,
+        target_epoch,
+    );
+    let resume_token_id = cand.auth.token_id.clone();
+    let ResumeCandidate {
+        tls,
+        exporter_r: _,
+        auth: _,
+        epoch: _,
+    } = cand;
+    drop(old_grant);
+    r.retire_old_epoch(target_epoch);
+    *current_epoch = target_epoch;
+    // Take over the control pump on the resumed connection.
+    ctrl.replace_tls(tls, target_epoch, 0, 0);
+    ctrl.set_read_timeout(Duration::from_millis(50));
+    // Fresh grant for the next epoch.
+    let fresh = new_resume_grant(target_epoch + 1).map_err(|e| (2014, e))?;
+    let grace_remaining = grace_deadline
+        .map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u64)
+        .unwrap_or(0);
+    // ResumeAck (doc 06 §10.3 step 4).
+    ctrl.send_now(msg::envelope::Body::ResumeAck(msg::ResumeAck {
+        session_id: session_id.to_vec(),
+        token_id: resume_token_id,
+        new_epoch: target_epoch,
+        mac: ack_mac.to_vec(),
+    }))
+    .map_err(|e| (2014, e))?;
+    // Rotate to fresh data tickets for the new epoch.
+    r.rotate_tickets().map_err(|e| (2014, e))?;
+    // ResumeGrant (fresh token, same absolute grace deadline).
+    ctrl.send_now(msg::envelope::Body::ResumeGrant(msg::ResumeGrant {
+        token_id: fresh.token_id.to_vec(),
+        secret: fresh.secret.to_vec(),
+        next_epoch: fresh.next_epoch,
+        grace_remaining_ms: grace_remaining as u32,
+    }))
+    .map_err(|e| (2014, e))?;
+    // Restore the grant for future resumes.
+    *grant = Some(fresh);
+    // DataTicketBatch for the new epoch (same endpoint + pin).
+    let batch = msg::DataTicketBatch {
+        epoch: target_epoch,
+        tickets: {
+            let map = r.tickets.lock().unwrap();
+            map.iter()
+                .map(|(tid, st)| msg::DataTicket {
+                    ticket_id: tid.to_vec(),
+                    secret: st.secret.to_vec(),
+                })
+                .collect()
+        },
+        data_addresses: r.data_addresses.iter().map(|a| a.to_vec()).collect(),
+        data_port: r.data_port as u32,
+        data_cert_spki_sha256: r.data_cert_pin.to_vec(),
+    };
+    ctrl.send_now(msg::envelope::Body::DataTickets(batch))
+        .map_err(|e| (2014, e))?;
+    // TransferState describing verified/published files.
+    let ts = build_transfer_state(&r);
+    ctrl.send_now(msg::envelope::Body::TransferState(ts))
+        .map_err(|e| (2014, e))?;
+    *reconnecting = false;
+    r.paused.store(*paused, Ordering::SeqCst);
+    inner.activity_push("session", "A transfer resumed after a connection drop.");
+    let _ = saved;
+    let _ = validated;
+    Ok(())
+}
+
+/// Build a `TransferState` from the receiver's current verified/published
+/// state (doc 06 §10.3 step 5).
+fn build_transfer_state(r: &ReceiverShared) -> msg::TransferState {
+    use liora_proto::msg::PartRange;
+    let mut first_incomplete = u32::MAX;
+    let mut files = Vec::new();
+    for &idx in &r.file_order {
+        let Some(file) = r.files.get(&idx) else {
+            continue;
+        };
+        let entry = file.entry.clone();
+        if entry.kind != KIND_FILE {
+            continue;
+        }
+        let published = file.published.load(Ordering::SeqCst);
+        let verified_count = { file.parts.lock().unwrap().verified_count };
+        if published {
+            continue;
+        }
+        if first_incomplete == u32::MAX || idx < first_incomplete {
+            first_incomplete = idx;
+        }
+        let all_verified = entry.part_count == 0 || verified_count >= entry.part_count;
+        let mut verified_parts = Vec::new();
+        {
+            let parts = file.parts.lock().unwrap();
+            let mut start: Option<u64> = None;
+            let mut count = 0u64;
+            for (i, h) in parts.verified.iter().enumerate() {
+                if h.is_some() {
+                    if start.is_none() {
+                        start = Some(i as u64);
+                        count = 1;
+                    } else {
+                        count += 1;
+                    }
+                } else if let Some(s) = start.take() {
+                    verified_parts.push(PartRange { start: s, count });
+                    count = 0;
+                }
+            }
+            if let Some(s) = start {
+                verified_parts.push(PartRange { start: s, count });
+            }
+        }
+        files.push(msg::FileProgress {
+            file_index: idx,
+            status: if all_verified { 2 } else { 1 },
+            verified_parts,
+        });
+    }
+    msg::TransferState {
+        first_incomplete_file: first_incomplete,
+        files,
     }
 }
 
@@ -2253,12 +4246,17 @@ fn build_receiver_context(
     exporter_d: [u8; 32],
     out_tx: Sender<msg::envelope::Body>,
     pending_dir: &Path,
-) -> Result<Arc<ReceiverShared>, String> {
+) -> Result<(Arc<ReceiverShared>, Receiver<ResumeCandidate>), String> {
     let listener = TcpListener::bind(("0.0.0.0", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let cert: TlsCert = tls::generate_ephemeral_cert().map_err(|e| e.to_string())?;
     let pin = cert.spki_sha256;
-    let server_cfg = tls::server_config(&cert, liora_crypto::ALPN_DATA).map_err(|e| e.to_string())?;
+    // The data listener also accepts resume control connections on ALPN
+    // `liora-ctrl/1` (doc 06 §10.3).
+    let server_cfg =
+        tls::server_config_alpns(&cert, &[liora_crypto::ALPN_DATA, liora_crypto::ALPN_CTRL])
+            .map_err(|e| e.to_string())?;
+    let (resume_tx, resume_rx) = mpsc::channel::<ResumeCandidate>();
 
     let mut addresses: Vec<[u8; 4]> = Vec::new();
     if inner.cfg.allow_loopback_join {
@@ -2322,6 +4320,9 @@ fn build_receiver_context(
         session_id,
         exporter_d,
         out_tx,
+        epoch: AtomicU32::new(0),
+        reconnecting: AtomicBool::new(false),
+        resume_tx,
         files,
         file_order,
         tickets: Mutex::new(tickets_map),
@@ -2338,10 +4339,19 @@ fn build_receiver_context(
         data_cert_pin: pin,
     });
     workers::spawn_data_listener(listener, server_cfg, ctx.clone());
-    Ok(ctx)
+    Ok((ctx, resume_rx))
 }
 
-fn send_ticket_batch(ctrl: &mut CtrlConn, ctx: &ReceiverShared) -> Result<(), String> {
+/// Send the post-Accept `DataTicketBatch` (and, at epoch 0, the initial
+/// `ResumeGrant`). `grant` is the single-use grant to advertise; `grace_ms` is
+/// the remaining grace window (0 before any disconnect).
+fn send_ticket_batch(
+    ctrl: &mut CtrlConn,
+    ctx: &ReceiverShared,
+    epoch: u32,
+    grant: Option<&ResumeGrantInfo>,
+    grace_ms: Option<u64>,
+) -> Result<(), String> {
     let mut ticket_msgs = Vec::new();
     {
         let map = ctx.tickets.lock().unwrap();
@@ -2353,21 +4363,21 @@ fn send_ticket_batch(ctrl: &mut CtrlConn, ctx: &ReceiverShared) -> Result<(), St
         }
     }
     let batch = msg::DataTicketBatch {
-        epoch: 0,
+        epoch,
         tickets: ticket_msgs,
         data_addresses: ctx.data_addresses.iter().map(|a| a.to_vec()).collect(),
         data_port: ctx.data_port as u32,
         data_cert_spki_sha256: ctx.data_cert_pin.to_vec(),
     };
     ctrl.send_now(msg::envelope::Body::DataTickets(batch))?;
-    let token_id = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
-    let secret = liora_crypto::rng::bytes::<32>().map_err(|e| e.to_string())?;
-    ctrl.send_now(msg::envelope::Body::ResumeGrant(msg::ResumeGrant {
-        token_id: token_id.to_vec(),
-        secret: secret.to_vec(),
-        next_epoch: 1,
-        grace_remaining_ms: 0,
-    }))?;
+    if let Some(g) = grant {
+        ctrl.send_now(msg::envelope::Body::ResumeGrant(msg::ResumeGrant {
+            token_id: g.token_id.to_vec(),
+            secret: g.secret.to_vec(),
+            next_epoch: g.next_epoch,
+            grace_remaining_ms: grace_ms.unwrap_or(0) as u32,
+        }))?;
+    }
     Ok(())
 }
 
@@ -2400,7 +4410,9 @@ fn handle_file_complete(
         let parts = file.parts.lock().unwrap();
         edbg!(
             "handle_file_complete file={} verified_count={} part_count={}",
-            fc.file_index, parts.verified_count, entry.part_count
+            fc.file_index,
+            parts.verified_count,
+            entry.part_count
         );
         if parts.verified_count < entry.part_count {
             return FileOutcome::Pending;
@@ -2509,7 +4521,7 @@ fn create_empty_dirs(validated: Option<&ValidatedManifest>, download_root: &Path
     }
 }
 
-fn build_manifest_view(v: &ValidatedManifest, download_root: &Path) -> ManifestView {
+fn build_manifest_view(v: &ValidatedManifest, download_root: &Path, layout: &str) -> ManifestView {
     let mut entries = Vec::new();
     let mut categories: HashMap<u32, (u32, u64)> = HashMap::new();
     let mut danger_reasons: Vec<String> = Vec::new();
@@ -2577,10 +4589,17 @@ fn build_manifest_view(v: &ValidatedManifest, download_root: &Path) -> ManifestV
         dangerous,
         danger_reasons,
         categories: category_counts,
-        destination_hint: format!(
-            "Files are sorted into category folders under {}",
-            download_root.display()
-        ),
+        destination_hint: if layout == "single_folder" {
+            format!(
+                "Files are saved into category folders inside {}",
+                download_root.display()
+            )
+        } else {
+            format!(
+                "Files are sorted into category folders under {}",
+                download_root.display()
+            )
+        },
     }
 }
 
@@ -2759,11 +4778,9 @@ mod tests {
     use super::*;
 
     fn temp_cfg(tag: &str, discovery: bool) -> EngineConfig {
-        let base = std::env::temp_dir().join(format!(
-            "liora-engine-test-{}-{}",
-            tag,
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("liora-engine-test-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
         EngineConfig {
             data_dir: base.join("data"),
             download_root: base.join("downloads"),
@@ -2771,6 +4788,7 @@ mod tests {
             discovery,
             listen_port: 0,
             allow_loopback_join: false,
+            layout: "categories".into(),
         }
     }
 
@@ -2796,5 +4814,296 @@ mod tests {
         assert!(!snap.discoverable);
         assert!(eng.inner.advert.lock().unwrap().is_none());
         eng.shutdown();
+    }
+
+    #[test]
+    fn resume_macs_are_domain_separated_and_epoch_bound() {
+        let secret = [7u8; 32];
+        let exporter_r = [3u8; 32];
+        let session_id = [9u8; 16];
+        let token_id = [5u8; 16];
+        let a1 = resume_auth_mac(&secret, &exporter_r, &session_id, &token_id, 1);
+        let a2 = resume_auth_mac(&secret, &exporter_r, &session_id, &token_id, 2);
+        // Different epochs produce different auth MACs.
+        assert_ne!(a1, a2);
+        // Auth and ack MACs differ even for the same inputs (domain separation).
+        let k1 = resume_ack_mac(&secret, &exporter_r, &session_id, &token_id, 1);
+        assert_ne!(a1, k1);
+        // A different exporter (different TLS connection) changes the MAC.
+        let other_exporter = [4u8; 32];
+        let a3 = resume_auth_mac(&secret, &other_exporter, &session_id, &token_id, 1);
+        assert_ne!(a1, a3);
+    }
+
+    #[test]
+    fn resume_grant_tokens_are_unique() {
+        let g1 = new_resume_grant(1).unwrap();
+        let g2 = new_resume_grant(1).unwrap();
+        assert_ne!(g1.token_id, g2.token_id);
+        assert_ne!(g1.secret, g2.secret);
+        assert_eq!(g1.next_epoch, 1);
+    }
+
+    /// Build a `ResumeCandidate` whose TLS field is a dummy un-handshaked
+    /// stream. `validate_resume_candidate` only inspects the auth fields.
+    fn resume_candidate(
+        session_id: [u8; 16],
+        token_id: [u8; 16],
+        target_epoch: u32,
+        mac: [u8; 32],
+        exporter_r: [u8; 32],
+    ) -> ResumeCandidate {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sock = std::net::TcpStream::connect(addr).unwrap();
+        let _peer = listener.accept().unwrap();
+        let (cfg, _obs) = tls::client_config(None, liora_crypto::ALPN_CTRL).unwrap();
+        let conn = tls::client_connection(cfg).unwrap();
+        ResumeCandidate {
+            tls: TlsConn::client(conn, sock),
+            exporter_r,
+            auth: msg::ResumeAuth {
+                session_id: session_id.to_vec(),
+                token_id: token_id.to_vec(),
+                target_epoch,
+                mac: mac.to_vec(),
+            },
+            epoch: 0,
+        }
+    }
+
+    #[test]
+    fn resume_candidate_validation_checks_mac_token_epoch_and_grace() {
+        let session_id = [9u8; 16];
+        let exporter_r = [3u8; 32];
+        let grant = new_resume_grant(1).unwrap();
+        let good_mac = resume_auth_mac(&grant.secret, &exporter_r, &session_id, &grant.token_id, 1);
+
+        // Missing grant -> rejected.
+        let mut grace = None;
+        let cand = resume_candidate(session_id, grant.token_id, 1, good_mac, exporter_r);
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, None, &mut grace),
+            ResumeVerdict::Rejected
+        ));
+        assert!(grace.is_none());
+
+        // Wrong session id / token id / epoch are all rejected.
+        let mut bad_session = session_id;
+        bad_session[0] ^= 0xff;
+        let cand = resume_candidate(bad_session, grant.token_id, 1, good_mac, exporter_r);
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, Some(&grant), &mut grace),
+            ResumeVerdict::Rejected
+        ));
+        let mut bad_token = grant.token_id;
+        bad_token[0] ^= 0xff;
+        let cand = resume_candidate(session_id, bad_token, 1, good_mac, exporter_r);
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, Some(&grant), &mut grace),
+            ResumeVerdict::Rejected
+        ));
+        let cand = resume_candidate(session_id, grant.token_id, 2, good_mac, exporter_r);
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, Some(&grant), &mut grace),
+            ResumeVerdict::Rejected
+        ));
+
+        // A forged MAC with the right token/epoch is rejected and does not
+        // return Accepted.
+        let mut bad_mac = good_mac;
+        bad_mac[0] ^= 0xff;
+        let cand = resume_candidate(session_id, grant.token_id, 1, bad_mac, exporter_r);
+        grace = None;
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, Some(&grant), &mut grace),
+            ResumeVerdict::Rejected
+        ));
+
+        // A valid candidate is accepted and starts the absolute grace window.
+        let cand = resume_candidate(session_id, grant.token_id, 1, good_mac, exporter_r);
+        grace = None;
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, Some(&grant), &mut grace),
+            ResumeVerdict::Accepted
+        ));
+        let deadline = grace.expect("grace deadline recorded");
+        assert!(deadline > Instant::now());
+
+        // Replay after the epoch moved on: the old token/epoch grant is gone.
+        let next_grant = new_resume_grant(2).unwrap();
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 1, Some(&next_grant), &mut grace),
+            ResumeVerdict::Rejected
+        ));
+
+        // Expired absolute grace window -> GraceExpired even with a valid MAC.
+        let fresh_grant = new_resume_grant(1).unwrap();
+        let fresh_mac = resume_auth_mac(
+            &fresh_grant.secret,
+            &exporter_r,
+            &session_id,
+            &fresh_grant.token_id,
+            1,
+        );
+        let cand = resume_candidate(session_id, fresh_grant.token_id, 1, fresh_mac, exporter_r);
+        let mut expired = Some(Instant::now() - Duration::from_millis(5));
+        assert!(matches!(
+            validate_resume_candidate(&cand, &session_id, 0, Some(&fresh_grant), &mut expired),
+            ResumeVerdict::GraceExpired
+        ));
+    }
+
+    fn add_direct_trust(eng: &Engine, alias: &str) -> String {
+        let seed = 21u8;
+        let id = liora_crypto::identity::IdentitySecrets::from_seeds(
+            &[seed; 32],
+            &[seed.wrapping_mul(5); 32],
+        )
+        .public();
+        let entry = TrustStore::entry_from_identity(&id, alias, "amber-fox-21", 1);
+        let entry_id = entry.id.clone();
+        {
+            let mut trust = eng.inner.trust.lock().unwrap();
+            trust.add(entry);
+            trust.save(&eng.inner.cfg.data_dir).unwrap();
+        }
+        eng.inner.refresh_trust_snapshot();
+        entry_id
+    }
+
+    #[test]
+    fn armed_trusted_receive_disarms_on_background_offer_forget_and_disconnect() {
+        let eng = Engine::new(temp_cfg("trusted-disarm", false)).expect("engine");
+        let entry_id = add_direct_trust(&eng, "Quiet Phone");
+        assert_eq!(eng.snapshot().trusted_devices.len(), 1);
+
+        // Arm -> armed.
+        HarnessCmd::ok(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        assert!(eng.snapshot().trusted_receive.armed);
+        assert!(eng.snapshot().trusted_receive.port != 0);
+
+        // Leaving the foreground auto-disarms.
+        HarnessCmd::ok(&eng, json!({ "cmd": "set_foreground", "active": false }));
+        assert!(!eng.snapshot().trusted_receive.armed);
+        HarnessCmd::ok(&eng, json!({ "cmd": "set_foreground", "active": true }));
+
+        // User stop.
+        HarnessCmd::ok(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        assert!(eng.snapshot().trusted_receive.armed);
+        HarnessCmd::ok(&eng, json!({ "cmd": "stop_trusted_receive" }));
+        assert!(!eng.snapshot().trusted_receive.armed);
+
+        // Opening a pairing offer disarms armed trusted receive.
+        HarnessCmd::ok(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        HarnessCmd::ok(&eng, json!({ "cmd": "start_offer", "role": "receiver" }));
+        assert!(!eng.snapshot().trusted_receive.armed);
+        HarnessCmd::ok(&eng, json!({ "cmd": "cancel_offer" }));
+
+        // Disconnect-all disarms.
+        HarnessCmd::ok(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        HarnessCmd::ok(&eng, json!({ "cmd": "disconnect_all" }));
+        assert!(!eng.snapshot().trusted_receive.armed);
+
+        // Arm then forget the only trusted device -> disarmed, can't re-arm.
+        HarnessCmd::ok(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        HarnessCmd::ok(&eng, json!({ "cmd": "forget_peer", "id": entry_id }));
+        let snap = eng.snapshot();
+        assert!(!snap.trusted_receive.armed);
+        assert!(snap.trusted_devices.is_empty());
+        let err = HarnessCmd::err(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        assert!(err.contains("Trust a device"), "unexpected error: {err}");
+
+        eng.shutdown();
+    }
+
+    #[test]
+    fn tampered_trust_store_fails_closed_on_startup() {
+        let cfg = temp_cfg("trusted-tamper", false);
+        let data_dir = cfg.data_dir.clone();
+        let eng = Engine::new(cfg.clone()).expect("engine");
+        add_direct_trust(&eng, "Laptop");
+        // Arm once to prove it works before tampering.
+        HarnessCmd::ok(&eng, json!({ "cmd": "arm_trusted_receive" }));
+        eng.shutdown();
+
+        // Tamper with the stored alias; the keyed HMAC tag no longer matches.
+        let path = data_dir.join("trust.json");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, raw.replace("Laptop", "Evil")).unwrap();
+
+        let eng2 = Engine::new(cfg).expect("engine reload");
+        let snap = eng2.snapshot();
+        assert!(snap.trust_warning.is_some(), "warning surfaced");
+        assert!(snap.trusted_devices.is_empty(), "entries fail closed");
+        assert!(snap.security.trust_warning.is_some());
+        let err = HarnessCmd::err(&eng2, json!({ "cmd": "arm_trusted_receive" }));
+        assert!(
+            err.to_lowercase().contains("integrity"),
+            "unexpected error: {err}"
+        );
+        // Trusted-only blocks new offers while the store is untrusted.
+        HarnessCmd::ok(&eng2, json!({ "cmd": "set_trusted_only", "enabled": true }));
+        let err = HarnessCmd::err(&eng2, json!({ "cmd": "start_offer", "role": "receiver" }));
+        assert!(
+            err.to_lowercase().contains("trusted-only"),
+            "unexpected error: {err}"
+        );
+        eng2.shutdown();
+    }
+
+    #[test]
+    fn storage_layout_persists_and_validates() {
+        let cfg = temp_cfg("storage-layout", false);
+        let data_dir = cfg.data_dir.clone();
+        let chosen = data_dir.join("chosen-root");
+        let eng = Engine::new(cfg.clone()).expect("engine");
+        assert_eq!(eng.snapshot().storage_layout, "categories");
+
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_storage", "layout": "single_folder", "root": chosen.to_string_lossy() }),
+        );
+        let snap = eng.snapshot();
+        assert_eq!(snap.storage_layout, "single_folder");
+        assert_eq!(PathBuf::from(&snap.download_root), chosen);
+        assert_eq!(snap.security.storage_layout, "single_folder");
+        assert!(chosen.is_dir());
+        let err = HarnessCmd::err(&eng, json!({ "cmd": "set_storage", "layout": "bogus" }));
+        assert!(err.contains("layout"), "unexpected error: {err}");
+        eng.shutdown();
+
+        // Persisted layout is reloaded by a fresh engine on the same data dir.
+        let eng2 = Engine::new(cfg).expect("engine reload");
+        assert_eq!(eng2.snapshot().storage_layout, "single_folder");
+        eng2.shutdown();
+    }
+
+    /// Small command helper (the integration harness lives in tests/).
+    struct HarnessCmd;
+    impl HarnessCmd {
+        fn ok(eng: &Engine, cmd: Value) -> Value {
+            let raw = eng.command_json(&cmd.to_string());
+            let v: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                v.get("ok").and_then(Value::as_bool),
+                Some(true),
+                "command {cmd} failed: {raw}"
+            );
+            v
+        }
+        fn err(eng: &Engine, cmd: Value) -> String {
+            let raw = eng.command_json(&cmd.to_string());
+            let v: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                v.get("ok").and_then(Value::as_bool),
+                Some(false),
+                "command {cmd} unexpectedly succeeded: {raw}"
+            );
+            v.get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! TLS 1.3 profile (doc 06 §3; doc 05 §4.2; ADR-0005).
+﻿//! TLS 1.3 profile (doc 06 Â§3; doc 05 Â§4.2; ADR-0005).
 //!
 //! - TLS 1.3 only; `rustls` with the `aws-lc-rs` provider.
 //! - The **only** enabled key-exchange group is `X25519MLKEM768` (hybrid
@@ -14,11 +14,11 @@
 //!   observed SPKI hash for transcript binding (CODE mode). CertificateVerify
 //!   signatures and handshake integrity are still verified by rustls using the
 //!   provider's signature algorithms.
-//! - Exporters (doc 06 §3.2) are exposed through [`export_client`] and
+//! - Exporters (doc 06 Â§3.2) are exposed through [`export_client`] and
 //!   [`export_server`].
 //!
 //! The fixed `ServerName` is `liora.invalid`; there is no SNI routing and no
-//! real domain (doc 06 §3.1).
+//! real domain (doc 06 Â§3.1).
 
 use std::sync::{Arc, Mutex};
 
@@ -36,7 +36,7 @@ use x509_parser::prelude::FromDer;
 use crate::{ALPN_CTRL, EXPORTER_LEN, SPKI_HASH_LEN, TLS_SERVER_NAME};
 
 /// Build the restricted TLS 1.3 provider: only X25519MLKEM768 and the two
-/// permitted cipher suites (doc 06 §3.1).
+/// permitted cipher suites (doc 06 Â§3.1).
 pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider.cipher_suites.retain(|cs| {
@@ -112,7 +112,7 @@ impl std::error::Error for TlsError {
     }
 }
 
-/// An ephemeral self-signed TLS identity kept only in memory (doc 06 §3.1).
+/// An ephemeral self-signed TLS identity kept only in memory (doc 06 Â§3.1).
 #[derive(Clone)]
 pub struct TlsCert {
     /// DER certificate chain (one self-signed certificate).
@@ -132,7 +132,7 @@ impl std::fmt::Debug for TlsCert {
 }
 
 /// Generate a fresh ephemeral certificate/key in memory. The certificate is
-/// never persisted (doc 06 §3.1).
+/// never persisted (doc 06 Â§3.1).
 pub fn generate_ephemeral_cert() -> Result<TlsCert, TlsError> {
     let CertifiedKey { cert, key_pair } =
         rcgen::generate_simple_self_signed(vec![TLS_SERVER_NAME.to_string()])?;
@@ -146,7 +146,7 @@ pub fn generate_ephemeral_cert() -> Result<TlsCert, TlsError> {
 }
 
 /// SHA-256 over the DER-encoded `SubjectPublicKeyInfo` of an X.509 certificate
-/// (doc 06 §3.2).
+/// (doc 06 Â§3.2).
 pub fn spki_sha256(cert_der: &[u8]) -> Result<[u8; SPKI_HASH_LEN], TlsError> {
     let (_, cert) = x509_parser::certificate::X509Certificate::from_der(cert_der)
         .map_err(|_| TlsError::CertificateEncoding)?;
@@ -155,12 +155,19 @@ pub fn spki_sha256(cert_der: &[u8]) -> Result<[u8; SPKI_HASH_LEN], TlsError> {
 
 /// Build a server config for one ephemeral certificate and ALPN protocol.
 pub fn server_config(cert: &TlsCert, alpn: &[u8]) -> Result<Arc<ServerConfig>, TlsError> {
+    server_config_alpns(cert, &[alpn])
+}
+
+/// Build a server config that accepts any of the listed ALPN protocols (used
+/// by the receiver's data listener, which also accepts resume control
+/// connections on `liora-ctrl/1` per doc 06 §10.3).
+pub fn server_config_alpns(cert: &TlsCert, alpns: &[&[u8]]) -> Result<Arc<ServerConfig>, TlsError> {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pkcs8.clone()));
     let mut config = ServerConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_single_cert(cert.chain.clone(), key)?;
-    config.alpn_protocols = vec![alpn.to_vec()];
+    config.alpn_protocols = alpns.iter().map(|a| a.to_vec()).collect();
     Ok(Arc::new(config))
 }
 
@@ -226,7 +233,7 @@ fn exporter<T: AsMut<[u8]>>(
     Ok(result)
 }
 
-/// TLS exporter on a client connection (doc 06 §3.2).
+/// TLS exporter on a client connection (doc 06 Â§3.2).
 pub fn export_client(
     conn: &mut ClientConnection,
     label: &[u8],
@@ -237,7 +244,7 @@ pub fn export_client(
     })
 }
 
-/// TLS exporter on a server connection (doc 06 §3.2).
+/// TLS exporter on a server connection (doc 06 Â§3.2).
 pub fn export_server(
     conn: &mut ServerConnection,
     label: &[u8],

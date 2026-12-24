@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
 import '../engine/models.dart';
+import '../l10n/gen/app_localizations.dart';
 import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
 import '../utils/format.dart';
@@ -14,9 +15,11 @@ import '../widgets/feedback.dart';
 import '../widgets/liora_logo.dart';
 import 'radar_screen.dart';
 import 'receive_screen.dart';
+import 'security_screen.dart';
 import 'send_screen.dart';
 import 'session_screen.dart';
 import 'settings_screen.dart';
+import 'trusted_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -37,6 +40,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final engine = EngineScope.of(context);
     final snapshot = engine.snapshot;
+    final l10n = AppLocalizations.of(context);
     final showBanner = engine.status != EngineStatus.ready || engine.demoMode;
 
     return Scaffold(
@@ -45,7 +49,7 @@ class HomeScreen extends StatelessWidget {
           bottom: false,
           child: RefreshIndicator(
             onRefresh: () => _refresh(context),
-            color: LioraColors.ink950,
+            color: LioraColors.inkNavy,
             backgroundColor: LioraColors.ion400,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
@@ -68,7 +72,7 @@ class HomeScreen extends StatelessWidget {
                         ],
                         const SizedBox(height: 24),
                         _ActionCard(
-                          title: 'Send files',
+                          title: l10n.sendFiles,
                           subtitle: 'Choose files, then show a code or scan the receiver',
                           icon: Icons.arrow_upward_rounded,
                           primary: true,
@@ -76,12 +80,53 @@ class HomeScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 12),
                         _ActionCard(
-                          title: 'Receive files',
+                          title: l10n.receiveFiles,
                           subtitle: 'Show your code, or scan the sender’s',
                           icon: Icons.arrow_downward_rounded,
                           primary: false,
                           accent: LioraColors.ion400,
                           onTap: () => _push(context, const ReceiveScreen()),
+                        ),
+                        if (snapshot.trustedReceive.armed) ...<Widget>[
+                          const SizedBox(height: 12),
+                          InfoCard(
+                            icon: Icons.verified_user_outlined,
+                            title: 'Trusted receive is armed',
+                            message: 'Trusted devices on this network can send for '
+                                '${(snapshot.trustedReceive.expiresInMs / 1000).ceil()}s. '
+                                'It turns off automatically when the app leaves the foreground.',
+                            color: LioraColors.ion400,
+                            action: TextButton(
+                              onPressed: () => _push(context, const TrustedScreen()),
+                              child: const Text('Manage trusted'),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: _QuickLink(
+                                title: l10n.quickTrusted,
+                                subtitle: snapshot.trustedOnly
+                                    ? l10n.trustedOnlyOn
+                                    : '${snapshot.trustedDevices.length} device${snapshot.trustedDevices.length == 1 ? '' : 's'}',
+                                icon: Icons.verified_user_outlined,
+                                tone: LioraColors.ion400,
+                                onTap: () => _push(context, const TrustedScreen()),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _QuickLink(
+                                title: l10n.quickSecurity,
+                                subtitle: l10n.quickSecuritySubtitle,
+                                icon: Icons.shield_outlined,
+                                tone: LioraColors.iris400,
+                                onTap: () => _push(context, const SecurityScreen()),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 28),
                         _PeersSection(peers: snapshot.peers, live: engine.status == EngineStatus.ready),
@@ -139,7 +184,7 @@ class _HomeHeader extends StatelessWidget {
                           shape: BoxShape.circle,
                           gradient: LioraGradients.beam,
                         ),
-                        child: const Icon(Icons.person_rounded, size: 18, color: LioraColors.ink950),
+                        child: const Icon(Icons.person_rounded, size: 18, color: LioraColors.inkNavy),
                       ),
                       const SizedBox(width: 9),
                       Flexible(
@@ -151,7 +196,7 @@ class _HomeHeader extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Icon(Icons.edit_rounded, size: 14, color: LioraColors.textSecondary),
+                      Icon(Icons.edit_rounded, size: 14, color: LioraColors.textSecondary),
                     ],
                   ),
                 ),
@@ -173,6 +218,10 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final parts = l10n.tagline.split('. ');
+    final firstPart = parts.length > 1 ? '${parts.first}. ' : l10n.tagline;
+    final secondPart = parts.length > 1 ? parts.sublist(1).join('. ') : '';
     return Column(
       children: <Widget>[
         const SizedBox(height: 6),
@@ -188,16 +237,17 @@ class _Hero extends StatelessWidget {
               Text.rich(
                 TextSpan(
                   style: LioraText.h2.copyWith(fontSize: 21),
-                  children: const <InlineSpan>[
-                    TextSpan(text: 'Yours alone. '),
-                    TextSpan(text: 'Nearby.', style: TextStyle(color: LioraColors.ion400)),
+                  children: <InlineSpan>[
+                    TextSpan(text: firstPart),
+                    if (secondPart.isNotEmpty)
+                      TextSpan(text: secondPart, style: const TextStyle(color: LioraColors.ion400)),
                   ],
                 ),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
               Text(
-                'Direct, encrypted transfer — no cloud in between.',
+                l10n.homeSubtitle,
                 textAlign: TextAlign.center,
                 style: LioraText.body.copyWith(color: LioraColors.textSecondary),
               ),
@@ -280,7 +330,7 @@ class _ActionCard extends StatelessWidget {
                     ]
                   : null,
             ),
-            child: Icon(icon, size: 28, color: primary ? LioraColors.ink950 : tone),
+            child: Icon(icon, size: 28, color: primary ? LioraColors.inkNavy : tone),
           ),
           const SizedBox(width: 15),
           Expanded(
@@ -302,7 +352,9 @@ class _ActionCard extends StatelessWidget {
               color: primary ? LioraColors.white.withValues(alpha: 0.10) : LioraColors.white.withValues(alpha: 0.05),
               border: Border.all(color: LioraColors.hairline),
             ),
-            child: Icon(Icons.arrow_forward_rounded, size: 18, color: primary ? LioraColors.textPrimary : LioraColors.textSecondary),
+            child: Icon(Icons.arrow_forward_rounded,
+                size: 18,
+                color: primary ? LioraColors.inkNavy : LioraColors.textSecondary),
           ),
         ],
       ),
@@ -377,6 +429,13 @@ class _ActiveSessionCard extends StatelessWidget {
         title = 'Transfer paused';
         subtitle = 'Tap to resume or cancel';
         tone = LioraColors.solar400;
+      case 'reconnecting':
+        icon = Icons.sync_rounded;
+        title = 'Reconnecting…';
+        subtitle = snapshot.reconnectDeadlineMs > 0
+            ? 'Resuming where it left off · up to ${(snapshot.reconnectDeadlineMs / 1000).ceil()}s left'
+            : 'Resuming where it left off';
+        tone = LioraColors.sky400;
       case 'completed':
       case 'declined':
       case 'cancelled':
@@ -417,9 +476,55 @@ class _ActiveSessionCard extends StatelessWidget {
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
+            Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _QuickLink extends StatelessWidget {
+  const _QuickLink({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.tone,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color tone;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return LioraCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(13),
+      radius: 20,
+      semanticLabel: '$title. $subtitle',
+      child: Row(
+        children: <Widget>[
+          FileGlyph(icon: icon, color: tone, size: 38),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(title, style: LioraText.label.copyWith(fontSize: 14.5)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: LioraText.caption),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, size: 18, color: LioraColors.textSecondary),
+        ],
       ),
     );
   }
@@ -536,6 +641,8 @@ class _PeerCard extends StatelessWidget {
           const SizedBox(width: 8),
           if (ready)
             const Pill(label: 'Ready with code', icon: Icons.bolt_rounded, color: LioraColors.ion400, dense: true)
+          else if (peer.canTrustedReceive)
+            const Pill(label: 'Trusted receive', icon: Icons.verified_user_outlined, color: LioraColors.ion400, dense: true)
           else
             Pill(label: roleLabel, color: LioraColors.textSecondary, dense: true),
         ],
@@ -574,7 +681,7 @@ class _RadarEntry extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          const Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
+          Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
         ],
       ),
     );

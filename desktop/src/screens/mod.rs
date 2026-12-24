@@ -4,9 +4,11 @@
 pub mod home;
 pub mod radar;
 pub mod receive;
+pub mod security;
 pub mod send;
 pub mod session;
 pub mod settings;
+pub mod trusted;
 
 use eframe::egui::{self, RichText, Ui};
 

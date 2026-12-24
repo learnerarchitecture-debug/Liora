@@ -1,8 +1,8 @@
 //! Home: brand hero, primary Send / Receive actions, alias and nearby peers.
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Layout, Margin, RichText, Sense, Stroke, StrokeKind,
-    Ui, vec2,
+    self, Align, Align2, Color32, CornerRadius, Layout, Margin, RichText, Sense, Stroke,
+    StrokeKind, Ui, vec2,
 };
 
 use crate::app::{LioraApp, Screen};
@@ -274,19 +274,16 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 }
 
 /// Large clickable action tile with icon badge, title, description and arrow.
-fn action_tile(
-    ui: &mut Ui,
-    icon: Icon,
-    title: &str,
-    desc: &str,
-    c1: Color32,
-    c2: Color32,
-) -> bool {
+fn action_tile(ui: &mut Ui, icon: Icon, title: &str, desc: &str, c1: Color32, c2: Color32) -> bool {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 96.0), Sense::click());
     let hovered = resp.hovered();
     let radius = CornerRadius::same(18);
-    let fill = if hovered { mix(SURFACE, SURFACE_RAISED, 0.75) } else { CANVAS };
+    let fill = if hovered {
+        mix(SURFACE, SURFACE_RAISED, 0.75)
+    } else {
+        CANVAS
+    };
     ui.painter().rect_filled(rect, radius, fill);
     ui.painter().rect_stroke(
         rect,
@@ -299,7 +296,8 @@ fn action_tile(
     let icon_center = rect.left_center() + vec2(42.0, 0.0);
     let disc = egui::Rect::from_center_size(icon_center, vec2(46.0, 46.0));
     ui.painter().circle_filled(icon_center, 23.0, tint(c1, 42));
-    ui.painter().circle_stroke(icon_center, 22.0, Stroke::new(1.0, tint(c2, 110)));
+    ui.painter()
+        .circle_stroke(icon_center, 22.0, Stroke::new(1.0, tint(c2, 110)));
     ui::paint_icon(ui.painter(), icon, disc.shrink(12.0), mix(c1, c2, 0.4));
 
     let text_left = rect.left() + 82.0;

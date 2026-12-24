@@ -34,6 +34,42 @@ pub const INK: Color32 = Color32::from_rgb(0x07, 0x0A, 0x14);
 /// Beam gradient stops.
 pub const BEAM: [Color32; 3] = [IRIS, SKY, ION];
 
+// Light-mode surface palette (brand accents stay the same in both themes).
+pub const L_BG: Color32 = Color32::from_rgb(0xF4, 0xF6, 0xFC);
+pub const L_CANVAS: Color32 = Color32::from_rgb(0xEC, 0xEF, 0xF8);
+pub const L_SURFACE: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+pub const L_SURFACE_RAISED: Color32 = Color32::from_rgb(0xF0, 0xF2, 0xFA);
+pub const L_BORDER: Color32 = Color32::from_rgb(0xD5, 0xDB, 0xEA);
+pub const L_BORDER_SOFT: Color32 = Color32::from_rgb(0xE3, 0xE7, 0xF2);
+pub const L_TEXT: Color32 = Color32::from_rgb(0x14, 0x1A, 0x2E);
+pub const L_TEXT_SECONDARY: Color32 = Color32::from_rgb(0x4A, 0x55, 0x70);
+pub const L_TEXT_DIM: Color32 = Color32::from_rgb(0x77, 0x81, 0x9C);
+
+/// Appearance theme mode (mirrors `prefs::ThemeMode` without a cyclic dep).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Resolve a theme mode against the OS preference.
+pub fn resolve_mode(ctx: &egui::Context, mode: ThemeMode) -> ThemeMode {
+    match mode {
+        ThemeMode::System => match ctx.system_theme() {
+            Some(egui::Theme::Light) => ThemeMode::Light,
+            _ => ThemeMode::Dark,
+        },
+        other => other,
+    }
+}
+
+/// True when the resolved mode is light.
+pub fn is_light(resolved: ThemeMode) -> bool {
+    resolved == ThemeMode::Light
+}
+
 pub fn heading(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("Sora".into()))
 }
@@ -72,8 +108,8 @@ pub fn tint(c: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 
-/// Register bundled fonts and the global egui style.
-pub fn install(ctx: &egui::Context) {
+/// Register bundled fonts and the global egui style for a theme mode.
+pub fn install(ctx: &egui::Context, mode: ThemeMode) {
     let mut fonts = FontDefinitions::default();
 
     // Downloaded variable fonts (Google Fonts, OFL) + brand static semibolds.
@@ -140,16 +176,44 @@ pub fn install(ctx: &egui::Context) {
     }
 
     ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Dark);
+    apply_style(ctx, mode);
+}
+
+/// Apply the egui visual style for a resolved theme mode. The Beam accent
+/// palette (IRIS/SKY/ION) is identical in both themes; only the neutral
+/// surfaces/text switch. Called at startup and whenever the user changes the
+/// appearance preference.
+pub fn apply_style(ctx: &egui::Context, mode: ThemeMode) {
+    let light = is_light(mode);
+    ctx.set_theme(if light {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
+
+    let bg = if light { L_BG } else { BG };
+    let surface = if light { L_SURFACE } else { SURFACE };
+    let surface_raised = if light {
+        L_SURFACE_RAISED
+    } else {
+        SURFACE_RAISED
+    };
+    let border = if light { L_BORDER } else { BORDER };
+    let border_soft = if light { L_BORDER_SOFT } else { BORDER_SOFT };
+    let text = if light { L_TEXT } else { TEXT };
 
     let mut style = egui::Style::default();
-    style.visuals = Visuals::dark();
-    style.visuals.panel_fill = BG;
-    style.visuals.window_fill = SURFACE;
-    style.visuals.extreme_bg_color = BG;
-    style.visuals.faint_bg_color = SURFACE;
-    style.visuals.override_text_color = Some(TEXT);
-    style.visuals.window_stroke = Stroke::new(1.0, BORDER);
+    style.visuals = if light {
+        Visuals::light()
+    } else {
+        Visuals::dark()
+    };
+    style.visuals.panel_fill = bg;
+    style.visuals.window_fill = surface;
+    style.visuals.extreme_bg_color = bg;
+    style.visuals.faint_bg_color = surface;
+    style.visuals.override_text_color = Some(text);
+    style.visuals.window_stroke = Stroke::new(1.0, border);
     style.visuals.window_corner_radius = CornerRadius::same(16);
     style.visuals.menu_corner_radius = CornerRadius::same(12);
     style.visuals.hyperlink_color = SKY;
@@ -159,36 +223,36 @@ pub fn install(ctx: &egui::Context) {
     style.visuals.selection.stroke = Stroke::new(1.0, IRIS_HOVER);
 
     let radius = CornerRadius::same(10);
-    style.visuals.widgets.noninteractive.bg_fill = SURFACE;
-    style.visuals.widgets.noninteractive.weak_bg_fill = SURFACE;
-    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_SOFT);
-    style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    style.visuals.widgets.noninteractive.bg_fill = surface;
+    style.visuals.widgets.noninteractive.weak_bg_fill = surface;
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border_soft);
+    style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, text);
     style.visuals.widgets.noninteractive.corner_radius = radius;
 
-    style.visuals.widgets.inactive.bg_fill = SURFACE;
-    style.visuals.widgets.inactive.weak_bg_fill = SURFACE;
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    style.visuals.widgets.inactive.bg_fill = surface;
+    style.visuals.widgets.inactive.weak_bg_fill = surface;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, border);
+    style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, text);
     style.visuals.widgets.inactive.corner_radius = radius;
     style.visuals.widgets.inactive.expansion = 0.0;
 
-    style.visuals.widgets.hovered.bg_fill = SURFACE_RAISED;
-    style.visuals.widgets.hovered.weak_bg_fill = SURFACE_RAISED;
+    style.visuals.widgets.hovered.bg_fill = surface_raised;
+    style.visuals.widgets.hovered.weak_bg_fill = surface_raised;
     style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, IRIS);
-    style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, text);
     style.visuals.widgets.hovered.corner_radius = radius;
     style.visuals.widgets.hovered.expansion = 0.0;
 
-    style.visuals.widgets.active.bg_fill = SURFACE_RAISED;
-    style.visuals.widgets.active.weak_bg_fill = SURFACE_RAISED;
+    style.visuals.widgets.active.bg_fill = surface_raised;
+    style.visuals.widgets.active.weak_bg_fill = surface_raised;
     style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, IRIS_HOVER);
-    style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+    style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, text);
     style.visuals.widgets.active.corner_radius = radius;
 
-    style.visuals.widgets.open.bg_fill = SURFACE_RAISED;
-    style.visuals.widgets.open.weak_bg_fill = SURFACE_RAISED;
-    style.visuals.widgets.open.bg_stroke = Stroke::new(1.0, BORDER);
-    style.visuals.widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+    style.visuals.widgets.open.bg_fill = surface_raised;
+    style.visuals.widgets.open.weak_bg_fill = surface_raised;
+    style.visuals.widgets.open.bg_stroke = Stroke::new(1.0, border);
+    style.visuals.widgets.open.fg_stroke = Stroke::new(1.0, text);
     style.visuals.widgets.open.corner_radius = radius;
 
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
@@ -206,4 +270,52 @@ pub fn install(ctx: &egui::Context) {
     style.text_styles.insert(TextStyle::Monospace, mono(13.5));
 
     ctx.set_global_style(style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beam_gradient_hits_its_three_stops() {
+        assert_eq!(beam_at(0.0), IRIS);
+        assert_eq!(beam_at(0.48), SKY);
+        assert_eq!(beam_at(1.0), ION);
+    }
+
+    #[test]
+    fn beam_gradient_clamps_out_of_range_inputs() {
+        assert_eq!(beam_at(-1.0), IRIS);
+        assert_eq!(beam_at(2.0), ION);
+    }
+
+    #[test]
+    fn mix_and_tint_are_bounded() {
+        assert_eq!(mix(IRIS, ION, 0.0), IRIS);
+        assert_eq!(mix(IRIS, ION, 1.0), ION);
+        assert_eq!(mix(IRIS, ION, 2.0), ION);
+        let opaque = tint(IRIS, 255);
+        assert_eq!(
+            (opaque.r(), opaque.g(), opaque.b(), opaque.a()),
+            (IRIS.r(), IRIS.g(), IRIS.b(), 255)
+        );
+        let half = tint(IRIS, 128);
+        assert_eq!(half.a(), 128);
+        assert!(half.r() <= IRIS.r());
+    }
+
+    #[test]
+    fn light_mode_flag_only_true_for_light() {
+        assert!(is_light(ThemeMode::Light));
+        assert!(!is_light(ThemeMode::Dark));
+        assert!(!is_light(ThemeMode::System));
+    }
+
+    #[test]
+    fn light_and_dark_surfaces_are_distinct() {
+        assert_ne!(BG, L_BG);
+        assert_ne!(TEXT, L_TEXT);
+        assert!(L_BG.r() > 200 && L_BG.g() > 200 && L_BG.b() > 200);
+        assert!(BG.r() < 30 && BG.g() < 30 && BG.b() < 40);
+    }
 }

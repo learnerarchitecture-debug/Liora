@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -76,6 +75,9 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   String _alias = 'Android';
   String _prefsPath = '';
   String _expectedDownloadRoot = '';
+  String _themeMode = 'system'; // "system" | "light" | "dark"
+  bool _reducedMotion = false;
+  String _language = 'en';
 
   EngineTransport? _transport;
   Timer? _pollTimer;
@@ -90,6 +92,9 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   ImportStatus get importStatus => _import;
   List<PickedFile> get pickedFiles => List<PickedFile>.unmodifiable(_picked);
   String get expectedDownloadRoot => _expectedDownloadRoot;
+  String get themeMode => _themeMode;
+  bool get reducedMotion => _reducedMotion;
+  String get language => _language;
 
   /// Alias currently shown in the UI (engine value once running, local
   /// preference otherwise).
@@ -115,7 +120,20 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycle = state;
     if (state == AppLifecycleState.resumed) {
+      // Returning to the foreground: allow trusted receive again and refresh.
+      if (_transport != null) {
+        unawaited(command(<String, dynamic>{'cmd': 'set_foreground', 'active': true}, refresh: false));
+      }
       _refresh(force: true);
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Leaving the foreground auto-disarms trusted receive (no background
+      // trusted listeners, doc 06 §6.4).
+      if (_transport != null) {
+        unawaited(command(<String, dynamic>{'cmd': 'set_foreground', 'active': false}, refresh: false));
+      }
     }
   }
 
@@ -170,6 +188,15 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         if (alias is String && alias.trim().isNotEmpty && alias.trim().runes.length <= 32) {
           _alias = alias.trim();
         }
+        final theme = decoded['theme_mode'];
+        if (theme is String && const <String>{'system', 'light', 'dark'}.contains(theme)) {
+          _themeMode = theme;
+        }
+        _reducedMotion = decoded['reduced_motion'] == true;
+        final language = decoded['language'];
+        if (language is String && language.trim().isNotEmpty && language.length <= 16) {
+          _language = language.trim();
+        }
       }
     } catch (error) {
       debugPrint('Liora: could not read preferences: $error');
@@ -183,10 +210,43 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         if (support == null) return;
         _prefsPath = '${support.path}${Platform.pathSeparator}liora_prefs.json';
       }
-      await File(_prefsPath).writeAsString(jsonEncode(<String, dynamic>{'alias': _alias}));
+      await File(_prefsPath).writeAsString(jsonEncode(<String, dynamic>{
+        'alias': _alias,
+        'theme_mode': _themeMode,
+        'reduced_motion': _reducedMotion,
+        'language': _language,
+      }));
     } catch (error) {
       debugPrint('Liora: could not save preferences: $error');
     }
+  }
+
+  Future<String?> setThemeMode(String mode) async {
+    if (!const <String>{'system', 'light', 'dark'}.contains(mode)) {
+      return 'Unsupported theme mode.';
+    }
+    if (_themeMode == mode) return null;
+    _themeMode = mode;
+    await _savePrefs();
+    _notify();
+    return null;
+  }
+
+  Future<void> setReducedMotion(bool value) async {
+    if (_reducedMotion == value) return;
+    _reducedMotion = value;
+    await _savePrefs();
+    _notify();
+  }
+
+  Future<String?> setLanguage(String language) async {
+    final value = language.trim();
+    if (value.isEmpty || value.length > 16) return 'Unsupported language.';
+    if (_language == value) return null;
+    _language = value;
+    await _savePrefs();
+    _notify();
+    return null;
   }
 
   // ---------------------------------------------------------------------------
@@ -234,6 +294,10 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
       _engineDetail = null;
       _resetImport();
       _status = EngineStatus.ready;
+      unawaited(command(
+        <String, dynamic>{'cmd': 'set_foreground', 'active': _lifecycle == AppLifecycleState.resumed},
+        refresh: false,
+      ));
       _refresh(force: true);
       _startPolling();
       if (_picked.isNotEmpty) {
@@ -425,6 +489,37 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> dismissResult() => command(<String, dynamic>{'cmd': 'dismiss_result'});
 
   Future<String?> radarScan() => command(<String, dynamic>{'cmd': 'radar_scan'});
+
+  // ---- Trusted devices, trusted receive, Security Center -------------------
+
+  Future<String?> trustPeer() => command(<String, dynamic>{'cmd': 'trust_peer'});
+
+  Future<String?> forgetPeer(String id) =>
+      command(<String, dynamic>{'cmd': 'forget_peer', 'id': id});
+
+  Future<String?> setTrustedOnly(bool enabled) =>
+      command(<String, dynamic>{'cmd': 'set_trusted_only', 'enabled': enabled});
+
+  Future<String?> armTrustedReceive() => command(<String, dynamic>{'cmd': 'arm_trusted_receive'});
+
+  Future<String?> stopTrustedReceive() => command(<String, dynamic>{'cmd': 'stop_trusted_receive'});
+
+  /// Reconnect in TRUSTED mode to an armed trusted receiver. When [targets] is
+  /// omitted the engine uses every discovered armed trusted peer.
+  Future<String?> joinTrusted({List<Map<String, dynamic>>? targets}) => command(<String, dynamic>{
+        'cmd': 'join_trusted',
+        'targets': ?targets,
+      });
+
+  Future<String?> resetIdentity() => command(<String, dynamic>{'cmd': 'reset_identity'});
+
+  Future<String?> setStorage({required String layout, String? root}) => command(<String, dynamic>{
+        'cmd': 'set_storage',
+        'layout': layout,
+        if (root != null && root.isNotEmpty) 'root': root,
+      });
+
+  Future<String?> disconnectAll() => command(<String, dynamic>{'cmd': 'disconnect_all'});
 
   // ---------------------------------------------------------------------------
   // Outgoing selection (sender)

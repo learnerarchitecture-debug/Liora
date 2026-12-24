@@ -21,7 +21,12 @@ fn find_rc() -> Option<PathBuf> {
     let mut roots = Vec::new();
     for key in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Some(base) = std::env::var_os(key) {
-            roots.push(PathBuf::from(base).join("Windows Kits").join("10").join("bin"));
+            roots.push(
+                PathBuf::from(base)
+                    .join("Windows Kits")
+                    .join("10")
+                    .join("bin"),
+            );
         }
     }
     let mut versions: Vec<PathBuf> = Vec::new();

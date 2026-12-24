@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 /// Formats a byte count using binary units: `0 B`, `512 B`, `1.5 KB`, `12.4 MB`, `1.2 GB`.
 String formatBytes(num bytes, {int decimals = 1}) {
@@ -81,6 +82,18 @@ String parentOfRelative(String relativePath) {
 String capitalizeFirst(String value) {
   if (value.isEmpty) return value;
   return value[0].toUpperCase() + value.substring(1);
+}
+
+/// Formats a Unix-milliseconds timestamp as a short local date and time using
+/// the active locale. Returns an em dash for zero/unknown timestamps.
+String formatTimestamp(int ms, {String? locale}) {
+  if (ms <= 0) return '—';
+  final dt = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+  try {
+    return DateFormat.yMd(locale).add_Hm().format(dt);
+  } catch (_) {
+    return DateFormat.yMd().add_Hm().format(dt);
+  }
 }
 
 /// Human-friendly category label from the engine's category key.

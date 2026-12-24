@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use liora_crypto::tls::{self, TlsError};
 use liora_crypto::{EXPORTER_LEN, SPKI_HASH_LEN};
-use liora_proto::framing::{encode_envelope, parse_envelope, PROTOCOL_VERSION};
+use liora_proto::framing::{PROTOCOL_VERSION, encode_envelope, parse_envelope};
 use liora_proto::msg;
 use rustls::{ClientConnection, ServerConnection, StreamOwned};
 
@@ -194,7 +194,12 @@ pub struct CtrlConn {
 
 impl CtrlConn {
     /// Build a control pump over an authenticated TLS stream.
-    pub fn new(tls: TlsConn, out_rx: Receiver<msg::envelope::Body>, seq_tx: u32, seq_rx: u32) -> Self {
+    pub fn new(
+        tls: TlsConn,
+        out_rx: Receiver<msg::envelope::Body>,
+        seq_tx: u32,
+        seq_rx: u32,
+    ) -> Self {
         CtrlConn {
             tls,
             out_rx,
@@ -219,7 +224,13 @@ impl CtrlConn {
             body: Some(body),
         };
         let frame = encode_envelope(&env).map_err(|e| format!("encode control: {e}"))?;
-        cdbg!("[{}] send_now seq={} body={:?} bytes={}", self.tag, env.seq, env.body, frame.len());
+        cdbg!(
+            "[{}] send_now seq={} body={:?} bytes={}",
+            self.tag,
+            env.seq,
+            env.body,
+            frame.len()
+        );
         self.tls
             .write_all(&frame)
             .map_err(|e| format!("control write: {e}"))?;
@@ -245,7 +256,11 @@ impl CtrlConn {
             match self.tls.read(&mut tmp) {
                 Ok(0) => return Err("connection closed".into()),
                 Ok(n) => {
-                    cdbg!("[{}] pump_read got {n} bytes (buf now {})", self.tag, self.read_buf.len() + n);
+                    cdbg!(
+                        "[{}] pump_read got {n} bytes (buf now {})",
+                        self.tag,
+                        self.read_buf.len() + n
+                    );
                     self.read_buf.extend_from_slice(&tmp[..n]);
                 }
                 Err(e)
@@ -267,8 +282,12 @@ impl CtrlConn {
         if self.read_buf.len() < 4 {
             return Ok(None);
         }
-        let frame_len =
-            u32::from_be_bytes([self.read_buf[0], self.read_buf[1], self.read_buf[2], self.read_buf[3]]);
+        let frame_len = u32::from_be_bytes([
+            self.read_buf[0],
+            self.read_buf[1],
+            self.read_buf[2],
+            self.read_buf[3],
+        ]);
         if frame_len <= 1 || frame_len > 65_536 {
             return Err("protocol error: bad control frame length".into());
         }
@@ -329,23 +348,37 @@ impl CtrlConn {
             self.send_now(msg::envelope::Body::Ping(msg::Ping { nonce }))?;
         }
         if let Some(item) = self.inbox.pop_front() {
-            cdbg!("[{}] tick -> inbox item (seq_tx={} seq_rx={})", self.tag, self.seq_tx, self.seq_rx);
+            cdbg!(
+                "[{}] tick -> inbox item (seq_tx={} seq_rx={})",
+                self.tag,
+                self.seq_tx,
+                self.seq_rx
+            );
             return Ok(Some(item));
         }
         if let Err(e) = self.pump_read() {
             // The read failed (typically the peer closed after sending its
             // final messages). Frames already parsed into the inbox before the
-            // failure are still valid and in-sequence — deliver them before
+            // failure are still valid and in-sequence â€” deliver them before
             // surfacing the error, otherwise terminal messages like
             // ManifestDecision/SessionComplete would be dropped.
             if let Some(item) = self.inbox.pop_front() {
-                cdbg!("[{}] tick -> inbox item after read error (seq_tx={})", self.tag, self.seq_tx);
+                cdbg!(
+                    "[{}] tick -> inbox item after read error (seq_tx={})",
+                    self.tag,
+                    self.seq_tx
+                );
                 return Ok(Some(item));
             }
             return Err(e);
         }
         if let Some(item) = self.inbox.pop_front() {
-            cdbg!("[{}] tick -> inbox item after pump (seq_tx={} seq_rx={})", self.tag, self.seq_tx, self.seq_rx);
+            cdbg!(
+                "[{}] tick -> inbox item after pump (seq_tx={} seq_rx={})",
+                self.tag,
+                self.seq_tx,
+                self.seq_rx
+            );
             return Ok(Some(item));
         }
         if self.last_rx.elapsed() > Duration::from_secs(8) {
@@ -368,6 +401,72 @@ impl CtrlConn {
     pub fn set_read_timeout(&self, timeout: Duration) {
         self.tls.set_read_timeout(Some(timeout));
     }
+
+    /// Tear down the current underlying socket (used when a resumed control
+    /// connection replaces an old one).
+    pub fn shutdown_socket(&self) {
+        let _ = self.tls.socket().shutdown(std::net::Shutdown::Both);
+    }
+
+    /// Replace the underlying TLS stream after a successful resume. Resets
+    /// all buffering, epoch and sequence expectations for the new connection.
+    pub fn replace_tls(&mut self, tls: TlsConn, epoch: u32, seq_tx: u32, seq_rx: u32) {
+        self.shutdown_socket();
+        self.tls = tls;
+        self.read_buf.clear();
+        self.inbox.clear();
+        self.epoch = epoch;
+        self.seq_tx = seq_tx;
+        self.seq_rx = seq_rx;
+        self.last_rx = Instant::now();
+        self.last_tx = Instant::now();
+        self.closed = false;
+        let _ = self
+            .tls
+            .socket()
+            .set_read_timeout(Some(Duration::from_millis(50)));
+        let _ = self
+            .tls
+            .socket()
+            .set_write_timeout(Some(Duration::from_secs(5)));
+    }
+
+    /// Shut down and drop the current socket, keeping the queue receiver.
+    pub fn drop_socket(&mut self) {
+        self.shutdown_socket();
+    }
+}
+
+/// Write a single raw envelope on an un-pumped TLS stream (ResumeAuth,
+/// ResumeAck and pre-pump GoAway replies, doc 06 §10.3).
+pub fn write_raw_envelope(
+    tls: &mut TlsConn,
+    epoch: u32,
+    seq: u32,
+    body: msg::envelope::Body,
+) -> Result<(), String> {
+    let env = msg::Envelope {
+        protocol_version: PROTOCOL_VERSION,
+        epoch,
+        seq,
+        body: Some(body),
+    };
+    let frame = encode_envelope(&env).map_err(|e| format!("encode envelope: {e}"))?;
+    tls.write_all(&frame)
+        .map_err(|e| format!("envelope write: {e}"))?;
+    tls.flush().map_err(|e| format!("envelope flush: {e}"))?;
+    Ok(())
+}
+
+/// Send a pre-pump GoAway on a candidate connection (e.g. rejected resume).
+pub fn write_raw_goaway(tls: &mut TlsConn, epoch: u32, code: u32) -> Result<(), String> {
+    let _ = tls.socket().set_write_timeout(Some(Duration::from_secs(2)));
+    write_raw_envelope(
+        tls,
+        epoch,
+        0,
+        msg::envelope::Body::GoAway(msg::GoAway { code }),
+    )
 }
 
 /// Helper for HMAC-SHA-256 (used by data auth).

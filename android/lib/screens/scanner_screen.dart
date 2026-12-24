@@ -327,7 +327,7 @@ class _ScannerOverlayState extends State<_ScannerOverlay> with SingleTickerProvi
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: <Widget>[
-                          const Icon(Icons.lock_outline_rounded, size: 13, color: LioraColors.slate500),
+                          Icon(Icons.lock_outline_rounded, size: 13, color: LioraColors.slate500),
                           const SizedBox(width: 5),
                           Flexible(
                             child: Text(

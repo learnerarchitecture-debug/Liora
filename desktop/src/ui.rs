@@ -311,26 +311,46 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color3
     let p = |x: f32, y: f32| pos2(c.x + x * s, c.y + y * s);
     match icon {
         Icon::Home => {
-            painter.add(Shape::line(vec![p(-0.36, -0.04), p(0.0, -0.36), p(0.36, -0.04)], st));
             painter.add(Shape::line(
-                vec![p(-0.26, -0.10), p(-0.26, 0.32), p(0.26, 0.32), p(0.26, -0.10)],
+                vec![p(-0.36, -0.04), p(0.0, -0.36), p(0.36, -0.04)],
                 st,
             ));
-            painter.add(Shape::line(vec![p(-0.07, 0.32), p(-0.07, 0.08), p(0.07, 0.08), p(0.07, 0.32)], st));
+            painter.add(Shape::line(
+                vec![
+                    p(-0.26, -0.10),
+                    p(-0.26, 0.32),
+                    p(0.26, 0.32),
+                    p(0.26, -0.10),
+                ],
+                st,
+            ));
+            painter.add(Shape::line(
+                vec![p(-0.07, 0.32), p(-0.07, 0.08), p(0.07, 0.08), p(0.07, 0.32)],
+                st,
+            ));
         }
         Icon::Send => {
             painter.line_segment([p(0.0, 0.34), p(0.0, -0.30)], st);
-            painter.add(Shape::line(vec![p(-0.24, -0.06), p(0.0, -0.32), p(0.24, -0.06)], st));
+            painter.add(Shape::line(
+                vec![p(-0.24, -0.06), p(0.0, -0.32), p(0.24, -0.06)],
+                st,
+            ));
         }
         Icon::Receive => {
             painter.line_segment([p(0.0, -0.34), p(0.0, 0.30)], st);
-            painter.add(Shape::line(vec![p(-0.24, 0.06), p(0.0, 0.32), p(0.24, 0.06)], st));
+            painter.add(Shape::line(
+                vec![p(-0.24, 0.06), p(0.0, 0.32), p(0.24, 0.06)],
+                st,
+            ));
         }
         Icon::Radar => {
             painter.circle_stroke(c, r, Stroke::new(w * 0.9, color));
             painter.circle_stroke(c, r * 0.52, Stroke::new(w * 0.8, tint(color, 190)));
             painter.circle_filled(c, w * 0.9, color);
-            painter.line_segment([c, pos2(c.x + r * 0.72, c.y - r * 0.72)], Stroke::new(w * 0.9, color));
+            painter.line_segment(
+                [c, pos2(c.x + r * 0.72, c.y - r * 0.72)],
+                Stroke::new(w * 0.9, color),
+            );
         }
         Icon::Settings => {
             painter.circle_stroke(c, r * 0.42, st);
@@ -361,7 +381,10 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color3
             ));
         }
         Icon::Check => {
-            painter.add(Shape::line(vec![p(-0.30, 0.02), p(-0.08, 0.24), p(0.32, -0.24)], st));
+            painter.add(Shape::line(
+                vec![p(-0.30, 0.02), p(-0.08, 0.24), p(0.32, -0.24)],
+                st,
+            ));
         }
         Icon::Close => {
             painter.line_segment([p(-0.28, -0.28), p(0.28, 0.28)], st);
@@ -388,7 +411,10 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color3
                 ],
                 st,
             ));
-            painter.add(Shape::line(vec![p(-0.11, 0.0), p(-0.02, 0.10), p(0.13, -0.10)], Stroke::new(w * 0.85, color)));
+            painter.add(Shape::line(
+                vec![p(-0.11, 0.0), p(-0.02, 0.10), p(0.13, -0.10)],
+                Stroke::new(w * 0.85, color),
+            ));
         }
         Icon::File => {
             painter.add(Shape::line(
@@ -402,7 +428,10 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color3
                 ],
                 st,
             ));
-            painter.add(Shape::line(vec![p(0.10, -0.36), p(0.10, -0.18), p(0.28, -0.18)], st));
+            painter.add(Shape::line(
+                vec![p(0.10, -0.36), p(0.10, -0.18), p(0.28, -0.18)],
+                st,
+            ));
         }
         Icon::Clock => {
             painter.circle_stroke(c, r, st);
@@ -461,13 +490,15 @@ fn button_ex(
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), TEXT);
     let width = (galley.size().x + 44.0).max(min_width).max(48.0);
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), sense);
 
     if enabled {
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
-        });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     }
 
     let hovered = enabled && resp.hovered();
@@ -477,8 +508,12 @@ fn button_ex(
 
     if !enabled {
         ui.painter().rect_filled(rect, radius, SURFACE);
-        ui.painter()
-            .rect_stroke(rect, radius, Stroke::new(1.0, BORDER_SOFT), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, BORDER_SOFT),
+            StrokeKind::Inside,
+        );
         ui.painter()
             .text(rect.center(), Align2::CENTER_CENTER, label, font, TEXT_DIM);
         return false;
@@ -488,10 +523,18 @@ fn button_ex(
         ButtonKind::Primary => {
             paint_beam_round_rect(ui.painter(), rect, radius);
             if hovered {
-                ui.painter().rect_filled(rect, radius, Color32::from_rgba_unmultiplied(255, 255, 255, 26));
+                ui.painter().rect_filled(
+                    rect,
+                    radius,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                );
             }
             if pressed {
-                ui.painter().rect_filled(rect, radius, Color32::from_rgba_unmultiplied(0, 0, 0, 26));
+                ui.painter().rect_filled(
+                    rect,
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 26),
+                );
             }
             ui.painter()
                 .text(rect.center(), Align2::CENTER_CENTER, label, font, INK);
@@ -531,7 +574,8 @@ fn button_ex(
         }
         ButtonKind::Ghost => {
             if hovered || pressed {
-                ui.painter().rect_filled(rect, radius, tint(SURFACE_RAISED, 190));
+                ui.painter()
+                    .rect_filled(rect, radius, tint(SURFACE_RAISED, 190));
             }
             ui.painter().text(
                 rect.center(),
@@ -555,8 +599,8 @@ fn button_ex(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    let keyboard = focused
-        && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+    let keyboard =
+        focused && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
     resp.clicked() || keyboard
 }
 
@@ -618,7 +662,11 @@ pub fn chip(ui: &mut Ui, label: &str, color: Color32) {
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(9, 4))
         .show(ui, |ui| {
-            ui.label(RichText::new(label).font(body(12.5)).color(mix(color, TEXT, 0.35)));
+            ui.label(
+                RichText::new(label)
+                    .font(body(12.5))
+                    .color(mix(color, TEXT, 0.35)),
+            );
         });
 }
 
@@ -650,7 +698,11 @@ pub fn banner(ui: &mut Ui, kind: BannerKind, title: &str, body: &str) {
                 ui.add_space(2.0);
                 ui.vertical(|ui| {
                     if !title.is_empty() {
-                        ui.label(RichText::new(clean_text(title)).font(strong(14.0)).color(color));
+                        ui.label(
+                            RichText::new(clean_text(title))
+                                .font(strong(14.0))
+                                .color(color),
+                        );
                     }
                     if !body.is_empty() {
                         ui.add(
@@ -672,7 +724,12 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     if !subtitle.is_empty() {
         ui.add_space(2.0);
         ui.add(
-            egui::Label::new(RichText::new(subtitle).font(body(14.5)).color(TEXT_SECONDARY)).wrap(),
+            egui::Label::new(
+                RichText::new(subtitle)
+                    .font(body(14.5))
+                    .color(TEXT_SECONDARY),
+            )
+            .wrap(),
         );
     }
     ui.add_space(10.0);
@@ -738,11 +795,8 @@ pub fn qr_card(ui: &mut Ui, texture: Option<&TextureHandle>, side: f32, caption:
             Color32::WHITE,
         );
     } else {
-        ui.painter().rect_filled(
-            qr_rect,
-            8.0,
-            Color32::from_rgb(0xEE, 0xF1, 0xF8),
-        );
+        ui.painter()
+            .rect_filled(qr_rect, 8.0, Color32::from_rgb(0xEE, 0xF1, 0xF8));
         ui.painter().text(
             qr_rect.center(),
             Align2::CENTER_CENTER,
@@ -780,7 +834,8 @@ pub fn countdown_ring(ui: &mut Ui, remaining_ms: u64, total_ms: u64, size: f32) 
     } else {
         ION
     };
-    ui.painter().circle_stroke(c, r, Stroke::new(4.0, SURFACE_RAISED));
+    ui.painter()
+        .circle_stroke(c, r, Stroke::new(4.0, SURFACE_RAISED));
     if frac > 0.0 {
         let steps = 48usize;
         let sweep = frac * std::f32::consts::TAU;
@@ -795,8 +850,13 @@ pub fn countdown_ring(ui: &mut Ui, remaining_ms: u64, total_ms: u64, size: f32) 
         }
     }
     let secs = remaining_ms.div_ceil(1000);
-    ui.painter()
-        .text(c, Align2::CENTER_CENTER, format!("{secs}"), strong(size * 0.34), color);
+    ui.painter().text(
+        c,
+        Align2::CENTER_CENTER,
+        format!("{secs}"),
+        strong(size * 0.34),
+        color,
+    );
 }
 
 /// Simple gradient progress bar with track.
@@ -853,8 +913,10 @@ pub fn or_divider(ui: &mut Ui) {
 pub fn hline(ui: &mut Ui) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
-    ui.painter()
-        .line_segment([rect.left_center(), rect.right_center()], Stroke::new(1.0, BORDER_SOFT));
+    ui.painter().line_segment(
+        [rect.left_center(), rect.right_center()],
+        Stroke::new(1.0, BORDER_SOFT),
+    );
 }
 
 /// Convert a Response into a tooltip-bearing one (no-op helper for clarity).
@@ -870,11 +932,15 @@ pub fn code_text(code: &str, size: f32) -> RichText {
 /// Painted copy button for paths/URIs. Returns true if clicked.
 pub fn copy_button(ui: &mut Ui, label: &str) -> bool {
     let resp = ui.add(
-        egui::Button::new(RichText::new(label).font(strong(12.5)).color(TEXT_SECONDARY))
-            .fill(CANVAS)
-            .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(CornerRadius::same(9))
-            .min_size(vec2(0.0, 28.0)),
+        egui::Button::new(
+            RichText::new(label)
+                .font(strong(12.5))
+                .color(TEXT_SECONDARY),
+        )
+        .fill(CANVAS)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(9))
+        .min_size(vec2(0.0, 28.0)),
     );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -885,7 +951,8 @@ pub fn copy_button(ui: &mut Ui, label: &str) -> bool {
 /// Painted danger/checked markers used in tables.
 pub fn small_marker(ui: &mut Ui, color: Color32, danger: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 8.5, tint(color, 46));
+    ui.painter()
+        .circle_filled(rect.center(), 8.5, tint(color, 46));
     if danger {
         ui.painter().text(
             rect.center(),

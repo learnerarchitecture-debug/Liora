@@ -11,21 +11,22 @@ use liora_crypto::pake::{PakeInitiator, PakeResponder};
 use liora_crypto::qr::PairUri;
 use liora_crypto::tls::{self, TlsCert};
 use liora_crypto::transcript::{
-    self, identity_auth_message, pake_confirm_connector, pake_confirm_host, qr_client_confirm,
-    qr_host_confirm, verification_phrase, Transcript,
+    self, Transcript, identity_auth_message, pake_confirm_connector, pake_confirm_host,
+    qr_client_confirm, qr_host_confirm, verification_phrase,
 };
 use liora_crypto::{
-    ALPN_CTRL, EXPORTER_CONTEXT_BIND_PREFIX, EXPORTER_LABEL_BIND, MODE_CODE, MODE_QR,
+    ALPN_CTRL, EXPORTER_CONTEXT_BIND_PREFIX, EXPORTER_LABEL_BIND, MODE_CODE, MODE_QR, MODE_TRUSTED,
     ROLE_HOST_RECEIVER, ROLE_HOST_SENDER,
 };
-use liora_proto::framing::{parse_envelope, read_control_envelope, PROTOCOL_VERSION};
+use liora_proto::framing::{PROTOCOL_VERSION, parse_envelope, read_control_envelope};
 use liora_proto::msg;
 use rustls::ServerConfig;
 use std::sync::Arc;
 use zeroize::Zeroize;
 
 use crate::identity::DeviceIdentity;
-use crate::tlsconn::{ct_eq, TlsConn};
+use crate::tlsconn::{TlsConn, ct_eq};
+use crate::trust::TrustLookup;
 
 /// Debug trace, enabled with the `LIORA_DEBUG` environment variable.
 macro_rules! hsdbg {
@@ -38,9 +39,11 @@ macro_rules! hsdbg {
 
 /// Capability bit: peer implements in-session reconnect/resume.
 pub const CAP_RESUME: u32 = 0x0000_0001;
+/// Capability bit: peer supports trusted-device reconnect (doc 06 §1.2).
+pub const CAP_TRUSTED_RECONNECT: u32 = 0x0000_0002;
 
 /// Group capabilities advertised by this v1 build.
-pub const LOCAL_CAPS: u32 = CAP_RESUME;
+pub const LOCAL_CAPS: u32 = CAP_RESUME | CAP_TRUSTED_RECONNECT;
 
 /// A live pairing offer held in the host's offer slot.
 pub struct Offer {
@@ -113,9 +116,11 @@ pub struct SessionInfo {
     pub peer_alias: Option<String>,
     /// True when the local device is the sender.
     pub is_sender: bool,
+    /// Capabilities advertised by the peer during the handshake.
+    pub peer_caps: u32,
 }
 
-/// Connector-side failure classes (doc 06 §6.3).
+/// Connector-side failure classes (doc 06 Â§6.3).
 #[derive(Debug, Clone)]
 pub enum JoinError {
     /// No TCP/TLS connection could be established to any endpoint.
@@ -336,7 +341,7 @@ pub fn host_handshake(
         return Err("unexpected pake_msg_a".into());
     }
 
-    // Resolve the claimed offer or synthesize plausible values (doc 06 §6.1/§6.2).
+    // Resolve the claimed offer or synthesize plausible values (doc 06 Â§6.1/Â§6.2).
     let mut offer_id: [u8; 16] = [0u8; 16];
     let mut qr_secret: Option<[u8; 32]> = None;
     let mut code_str = String::new();
@@ -439,7 +444,10 @@ pub fn host_handshake(
             return Err(e.into());
         }
     };
-    hsdbg!("host: got confirmation variant={:?}", std::mem::discriminant(&confirm));
+    hsdbg!(
+        "host: got confirmation variant={:?}",
+        std::mem::discriminant(&confirm)
+    );
     let mut mac_ok = false;
     let mut host_mac = [0u8; 32];
     if let msg::envelope::Body::PairConfirm(pc) = &confirm {
@@ -561,6 +569,7 @@ pub fn host_handshake(
         peer_identity: client_identity,
         peer_alias: None,
         is_sender: offer_role == ROLE_HOST_SENDER,
+        peer_caps: client_caps,
     })
 }
 
@@ -583,8 +592,9 @@ fn connect_tls(
     if !allowed {
         return Err("endpoint outside local LAN scope".into());
     }
-    let sock = TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_millis(1500))
-        .map_err(|e| format!("connect: {e}"))?;
+    let sock =
+        TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_millis(1500))
+            .map_err(|e| format!("connect: {e}"))?;
     let _ = sock.set_nodelay(true);
     let _ = sock.set_read_timeout(Some(Duration::from_millis(3000)));
     let _ = sock.set_write_timeout(Some(Duration::from_millis(3000)));
@@ -661,7 +671,8 @@ pub fn join_qr(
     hsdbg!("connector: TLS connected, sending PairHello");
 
     let mut ch = HsChannel::new(tls_conn);
-    let client_nonce = liora_crypto::rng::bytes::<32>().map_err(|e| JoinError::Local(e.to_string()))?;
+    let client_nonce =
+        liora_crypto::rng::bytes::<32>().map_err(|e| JoinError::Local(e.to_string()))?;
     ch.send(msg::envelope::Body::PairHello(msg::PairHello {
         mode: MODE_QR as u32,
         offer_id: uri.offer_id.to_vec(),
@@ -693,16 +704,22 @@ pub fn join_qr(
             return Err(JoinError::Refused);
         }
     };
-    hsdbg!("connector: got PairChallenge offer_id_match={}", challenge.offer_id == uri.offer_id);
+    hsdbg!(
+        "connector: got PairChallenge offer_id_match={}",
+        challenge.offer_id == uri.offer_id
+    );
     if challenge.mode as u8 != MODE_QR {
         return Err(JoinError::Refused);
     }
     if challenge.offer_id.len() != 16 || challenge.offer_id != uri.offer_id {
         return Err(JoinError::Refused);
     }
-    let server_nonce = fixed32(&challenge.server_nonce, "server nonce").map_err(|_| JoinError::Refused)?;
-    let server_identity = identity_from_msg(&challenge.server_identity).map_err(|_| JoinError::Refused)?;
-    let cert_field = fixed32(&challenge.server_cert_spki_sha256, "cert hash").map_err(|_| JoinError::Refused)?;
+    let server_nonce =
+        fixed32(&challenge.server_nonce, "server nonce").map_err(|_| JoinError::Refused)?;
+    let server_identity =
+        identity_from_msg(&challenge.server_identity).map_err(|_| JoinError::Refused)?;
+    let cert_field =
+        fixed32(&challenge.server_cert_spki_sha256, "cert hash").map_err(|_| JoinError::Refused)?;
     if !ct_eq(&cert_field, &observed) || !ct_eq(&cert_field, &uri.cert_spki_sha256) {
         return Err(JoinError::Refused);
     }
@@ -747,7 +764,10 @@ pub fn join_qr(
     match ch.recv(2000) {
         Ok(msg::envelope::Body::PairConfirm(pc)) => {
             if pc.mac.len() != 32 || !ct_eq(&pc.mac, &expected_host) {
-                hsdbg!("connector: host confirm MAC mismatch (len={})", pc.mac.len());
+                hsdbg!(
+                    "connector: host confirm MAC mismatch (len={})",
+                    pc.mac.len()
+                );
                 return Err(JoinError::Refused);
             }
             hsdbg!("connector: host confirm MAC ok");
@@ -786,6 +806,7 @@ pub fn join_qr(
         peer_identity: server_identity,
         peer_alias: None,
         is_sender: uri.role == liora_crypto::qr::HostRole::Receiver,
+        peer_caps: challenge.capabilities,
     })
 }
 
@@ -797,7 +818,11 @@ fn map_after_tls(e: String) -> JoinError {
     }
 }
 
-fn send_own_identity(ch: &mut HsChannel, local: &DeviceIdentity, t: &[u8; 32]) -> Result<(), String> {
+fn send_own_identity(
+    ch: &mut HsChannel,
+    local: &DeviceIdentity,
+    t: &[u8; 32],
+) -> Result<(), String> {
     let m = identity_auth_message(t);
     let sig = local
         .secrets
@@ -831,8 +856,9 @@ fn connect_unpinned(
     if !is_target_allowed(ip, allow_loopback) {
         return Err("endpoint outside local LAN scope".into());
     }
-    let sock = TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_millis(1500))
-        .map_err(|e| format!("connect: {e}"))?;
+    let sock =
+        TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_millis(1500))
+            .map_err(|e| format!("connect: {e}"))?;
     let _ = sock.set_nodelay(true);
     let _ = sock.set_read_timeout(Some(Duration::from_millis(3000)));
     let _ = sock.set_write_timeout(Some(Duration::from_millis(3000)));
@@ -871,7 +897,7 @@ pub fn join_code(
     let (tls_conn, observed) = connected.ok_or(JoinError::Unreachable)?;
 
     // pA = xG + wM does not depend on identities: generate it before knowing
-    // the offer ID, then bind the real ID at finish (doc 06 §6.2).
+    // the offer ID, then bind the real ID at finish (doc 06 Â§6.2).
     let deferred = PakeInitiator::start_deferred(&code_str).map_err(|_| JoinError::Refused)?;
     let msg_a = deferred.message().to_vec();
 
@@ -902,8 +928,8 @@ pub fn join_code(
         fixed32(&challenge.server_nonce, "server nonce").map_err(|_| JoinError::Refused)?;
     let server_identity =
         identity_from_msg(&challenge.server_identity).map_err(|_| JoinError::Refused)?;
-    let cert_field = fixed32(&challenge.server_cert_spki_sha256, "cert hash")
-        .map_err(|_| JoinError::Refused)?;
+    let cert_field =
+        fixed32(&challenge.server_cert_spki_sha256, "cert hash").map_err(|_| JoinError::Refused)?;
     if !ct_eq(&cert_field, &observed) {
         return Err(JoinError::Refused);
     }
@@ -973,6 +999,241 @@ pub fn join_code(
         peer_identity: server_identity,
         peer_alias: None,
         is_sender: offer_role == ROLE_HOST_RECEIVER,
+        peer_caps: challenge.capabilities,
     })
 }
 
+// ---------------------------------------------------------------------------
+// TRUSTED mode (mutual pinned-identity reconnect, doc 06 §6.4)
+// ---------------------------------------------------------------------------
+
+const TRUSTED_FAIL_DELAY: Duration = Duration::from_millis(250);
+
+fn trusted_unavailable(ch: &mut HsChannel) -> String {
+    std::thread::sleep(TRUSTED_FAIL_DELAY);
+    let _ = ch.send(msg::envelope::Body::PairFailed(msg::PairFailed { code: 1 }));
+    "pairing unavailable".into()
+}
+
+/// Run the host (receiver) side of a TRUSTED reconnect on an armed trusted
+/// listener. Only succeeds when the presented `client_identity` exactly
+/// matches a stored trust entry and both sides advertise
+/// `CAP_TRUSTED_RECONNECT`.
+pub fn host_trusted_handshake(
+    tls: TlsConn,
+    local: &DeviceIdentity,
+    cert_hash: [u8; 32],
+    trust: &TrustLookup,
+) -> Result<SessionInfo, String> {
+    let mut ch = HsChannel::new(tls);
+    let hello = match ch.recv(3000) {
+        Ok(msg::envelope::Body::PairHello(h)) => h,
+        Ok(_) => {
+            let _ = ch.send(msg::envelope::Body::PairFailed(msg::PairFailed { code: 1 }));
+            return Err("expected PairHello".into());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if hello.mode as u8 != MODE_TRUSTED
+        || !hello.offer_id.is_empty()
+        || !hello.pake_msg_a.is_empty()
+        || hello.capabilities & CAP_TRUSTED_RECONNECT == 0
+    {
+        return Err(trusted_unavailable(&mut ch));
+    }
+    let client_nonce = match fixed32(&hello.client_nonce, "client nonce") {
+        Ok(n) => n,
+        Err(_) => return Err(trusted_unavailable(&mut ch)),
+    };
+    let client_identity = match identity_from_msg(&hello.client_identity) {
+        Ok(i) => i,
+        Err(_) => return Err(trusted_unavailable(&mut ch)),
+    };
+    // Fail-closed: armed listener only accepts stored hybrid identities. The
+    // same generic failure is used whether the device is unknown, the keys
+    // differ, or the store failed its integrity check.
+    let Some(entry) = trust.find_identity(&client_identity) else {
+        return Err(trusted_unavailable(&mut ch));
+    };
+    let client_caps = hello.capabilities;
+
+    let offer_id = [0u8; 16];
+    let ctx = bind_context(&offer_id);
+    let exporter = ch
+        .tls
+        .export(EXPORTER_LABEL_BIND, &ctx)
+        .map_err(|_| trusted_unavailable(&mut ch))?;
+    let server_nonce =
+        liora_crypto::rng::bytes::<32>().map_err(|_| trusted_unavailable(&mut ch))?;
+    let client_identity_canon = client_identity.canon();
+    let server_identity_canon = local.public.canon();
+    let t = Transcript {
+        mode: MODE_TRUSTED,
+        offer_role: ROLE_HOST_RECEIVER,
+        offer_id: &offer_id,
+        client_nonce: &client_nonce,
+        server_nonce: &server_nonce,
+        server_cert_spki_sha256: &cert_hash,
+        exporter_32: &exporter,
+        client_identity_canon: &client_identity_canon,
+        server_identity_canon: &server_identity_canon,
+        client_capabilities: client_caps,
+        server_capabilities: LOCAL_CAPS,
+        pake_msg_a: &[],
+        pake_msg_b: &[],
+    }
+    .compute_t();
+
+    ch.send(msg::envelope::Body::PairChallenge(msg::PairChallenge {
+        mode: MODE_TRUSTED as u32,
+        offer_id: offer_id.to_vec(),
+        server_nonce: server_nonce.to_vec(),
+        server_identity: Some(identity_to_msg(&local.public)),
+        server_cert_spki_sha256: cert_hash.to_vec(),
+        capabilities: LOCAL_CAPS,
+        pake_msg_b: Vec::new(),
+    }))
+    .map_err(|_| trusted_unavailable(&mut ch))?;
+    send_own_identity(&mut ch, local, &t).map_err(|_| trusted_unavailable(&mut ch))?;
+
+    // Both parties must verify the peer's hybrid IdentityAuth before auth.
+    let client_auth = match ch.recv(3000) {
+        Ok(msg::envelope::Body::IdentityAuth(a)) => a,
+        _ => return Err(trusted_unavailable(&mut ch)),
+    };
+    if DeviceIdentity::verify_identity_auth(
+        &client_identity,
+        &t,
+        &client_auth.ed25519_sig,
+        &client_auth.mldsa65_sig,
+    )
+    .is_err()
+    {
+        return Err(trusted_unavailable(&mut ch));
+    }
+
+    let (session_id, phrase) = derive_session(&exporter, &t);
+    Ok(SessionInfo {
+        tls: ch.tls,
+        seq_tx: 2,
+        seq_rx: 2,
+        mode: MODE_TRUSTED,
+        offer_role: ROLE_HOST_RECEIVER,
+        session_id,
+        phrase,
+        t,
+        exporter,
+        peer_identity: client_identity,
+        peer_alias: Some(entry.alias.clone()),
+        is_sender: false,
+        peer_caps: client_caps,
+    })
+}
+
+/// Join a device that is armed for trusted receive. The server's hybrid
+/// identity must exactly match a stored trust entry; the TLS certificate SPKI
+/// observed on the wire must equal the challenge's reported hash before any
+/// identity material is sent.
+pub fn join_trusted_lookup(
+    targets: &[(Ipv4Addr, u16)],
+    local: &DeviceIdentity,
+    trust: &TrustLookup,
+    allow_loopback: bool,
+) -> Result<SessionInfo, JoinError> {
+    let mut connected: Option<(TlsConn, [u8; 32])> = None;
+    for (ip, port) in targets {
+        if let Ok(x) = connect_unpinned(*ip, *port, allow_loopback) {
+            connected = Some(x);
+            break;
+        }
+    }
+    let (tls_conn, observed) = connected.ok_or(JoinError::Unreachable)?;
+    let mut ch = HsChannel::new(tls_conn);
+    let client_nonce = random_nonce();
+    ch.send(msg::envelope::Body::PairHello(msg::PairHello {
+        mode: MODE_TRUSTED as u32,
+        offer_id: Vec::new(),
+        client_nonce: client_nonce.to_vec(),
+        client_identity: Some(identity_to_msg(&local.public)),
+        capabilities: LOCAL_CAPS,
+        pake_msg_a: Vec::new(),
+    }))
+    .map_err(map_after_tls)?;
+
+    let challenge = match ch.recv(2000) {
+        Ok(msg::envelope::Body::PairChallenge(c)) => c,
+        Ok(msg::envelope::Body::PairFailed(_)) => return Err(JoinError::Refused),
+        Ok(_) => return Err(JoinError::Refused),
+        Err(HsError::VersionUnsupported) => return Err(JoinError::VersionUnsupported),
+        Err(_) => return Err(JoinError::Refused),
+    };
+    if challenge.mode as u8 != MODE_TRUSTED {
+        return Err(JoinError::Refused);
+    }
+    if challenge.offer_id.len() != 16 || challenge.offer_id.iter().any(|b| *b != 0) {
+        return Err(JoinError::Refused);
+    }
+    if !challenge.pake_msg_b.is_empty() || challenge.capabilities & CAP_TRUSTED_RECONNECT == 0 {
+        return Err(JoinError::Refused);
+    }
+    let server_nonce =
+        fixed32(&challenge.server_nonce, "server nonce").map_err(|_| JoinError::Refused)?;
+    let server_identity =
+        identity_from_msg(&challenge.server_identity).map_err(|_| JoinError::Refused)?;
+    let cert_field =
+        fixed32(&challenge.server_cert_spki_sha256, "cert hash").map_err(|_| JoinError::Refused)?;
+    if !ct_eq(&cert_field, &observed) {
+        return Err(JoinError::Refused);
+    }
+    // Exact pinned hybrid identity lookup before sending anything else.
+    let Some(entry) = trust.find_identity(&server_identity) else {
+        return Err(JoinError::Refused);
+    };
+
+    let offer_id = [0u8; 16];
+    let ctx = bind_context(&offer_id);
+    let exporter = ch
+        .tls
+        .export(EXPORTER_LABEL_BIND, &ctx)
+        .map_err(|_| JoinError::Refused)?;
+    let client_identity_canon = local.public.canon();
+    let server_identity_canon = server_identity.canon();
+    let t = Transcript {
+        mode: MODE_TRUSTED,
+        offer_role: ROLE_HOST_RECEIVER,
+        offer_id: &offer_id,
+        client_nonce: &client_nonce,
+        server_nonce: &server_nonce,
+        server_cert_spki_sha256: &cert_field,
+        exporter_32: &exporter,
+        client_identity_canon: &client_identity_canon,
+        server_identity_canon: &server_identity_canon,
+        client_capabilities: LOCAL_CAPS,
+        server_capabilities: challenge.capabilities,
+        pake_msg_a: &[],
+        pake_msg_b: &[],
+    }
+    .compute_t();
+
+    // Host IdentityAuth (no PairConfirm in TRUSTED mode).
+    verify_peer_identity(&mut ch, &server_identity, &t)?;
+    // Both sides verify before Authenticated: send our own IdentityAuth.
+    send_own_identity(&mut ch, local, &t).map_err(map_after_tls)?;
+
+    let (session_id, phrase) = derive_session(&exporter, &t);
+    Ok(SessionInfo {
+        tls: ch.tls,
+        seq_tx: 2,
+        seq_rx: 2,
+        mode: MODE_TRUSTED,
+        offer_role: ROLE_HOST_RECEIVER,
+        session_id,
+        phrase,
+        t,
+        exporter,
+        peer_identity: server_identity,
+        peer_alias: Some(entry.alias.clone()),
+        is_sender: true,
+        peer_caps: challenge.capabilities,
+    })
+}

@@ -375,7 +375,11 @@ pub fn check_for_update(current_version: &str) -> Result<UpdateOutcome, String> 
         }
         return Err(match api_message {
             Some(message) if !message.trim().is_empty() => {
-                format!("GitHub returned HTTP {}: {}", response.status, message.trim())
+                format!(
+                    "GitHub returned HTTP {}: {}",
+                    response.status,
+                    message.trim()
+                )
             }
             _ => format!("GitHub returned HTTP {}.", response.status),
         });
@@ -394,8 +398,8 @@ pub fn check_for_update(current_version: &str) -> Result<UpdateOutcome, String> 
 
 /// Parse the subset of the GitHub release JSON that Liora displays.
 pub fn parse_release(json: &str) -> Result<ReleaseInfo, String> {
-    let value: Value =
-        serde_json::from_str(json).map_err(|_| "GitHub returned an unexpected response.".to_string())?;
+    let value: Value = serde_json::from_str(json)
+        .map_err(|_| "GitHub returned an unexpected response.".to_string())?;
     let obj = value
         .as_object()
         .ok_or_else(|| "GitHub returned an unexpected response.".to_string())?;
@@ -590,8 +594,7 @@ pub fn download_installer(
         );
     }
     let dir = std::env::temp_dir().join("liora-update");
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Couldn't create the update folder: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create the update folder: {e}"))?;
     let file_name = safe_installer_name(&asset.name);
     let target = dir.join(&file_name);
     let part = dir.join(format!("{file_name}.part"));
@@ -1016,7 +1019,8 @@ mod tests {
 
     #[test]
     fn parses_https_urls() {
-        let (host, port, path) = parse_https_url("https://api.github.com/repos/a/b/releases/latest").unwrap();
+        let (host, port, path) =
+            parse_https_url("https://api.github.com/repos/a/b/releases/latest").unwrap();
         assert_eq!(host, "api.github.com");
         assert_eq!(port, 443);
         assert_eq!(path, "/repos/a/b/releases/latest");
@@ -1027,7 +1031,11 @@ mod tests {
     #[test]
     fn resolves_redirects() {
         assert_eq!(
-            resolve_redirect("https://github.com/x", "https://objects.githubusercontent.com/file").unwrap(),
+            resolve_redirect(
+                "https://github.com/x",
+                "https://objects.githubusercontent.com/file"
+            )
+            .unwrap(),
             "https://objects.githubusercontent.com/file"
         );
         assert_eq!(
@@ -1047,7 +1055,10 @@ mod tests {
 
     #[test]
     fn sanitizes_installer_names() {
-        assert_eq!(safe_installer_name("Liora-Setup-0.2.0-x64.exe"), "Liora-Setup-0.2.0-x64.exe");
+        assert_eq!(
+            safe_installer_name("Liora-Setup-0.2.0-x64.exe"),
+            "Liora-Setup-0.2.0-x64.exe"
+        );
         assert_eq!(safe_installer_name("../../evil.exe"), "evil.exe");
         assert_eq!(safe_installer_name(""), "Liora-Setup.exe");
     }
@@ -1066,7 +1077,10 @@ mod tests {
         );
         assert_eq!(parse_sha256_digest("sha512:deadbeef"), None);
         assert_eq!(parse_sha256_digest("sha256:not-hex"), None);
-        assert_eq!(parse_sha256_digest(&format!("sha256:{}", "a".repeat(63))), None);
+        assert_eq!(
+            parse_sha256_digest(&format!("sha256:{}", "a".repeat(63))),
+            None
+        );
         assert_eq!(parse_sha256_digest(""), None);
     }
 

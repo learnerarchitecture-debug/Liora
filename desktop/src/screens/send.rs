@@ -1,6 +1,8 @@
 //! Send: choose files, create a sender offer, or join a receiver's offer.
 
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke, Ui, vec2};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke, Ui, vec2,
+};
 
 use crate::app::LioraApp;
 use crate::screens::active_session_strip;
@@ -297,7 +299,8 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 
 pub(crate) fn step_badge(ui: &mut Ui, label: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 13.0, ui::tint(IRIS, 46));
+    ui.painter()
+        .circle_filled(rect.center(), 13.0, ui::tint(IRIS, 46));
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,

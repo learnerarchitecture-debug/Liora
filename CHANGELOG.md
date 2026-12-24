@@ -2,7 +2,7 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
-## [0.1.0] - 2026-12-23
+## [0.1.0] - 2026-12-24
 
 Release-readiness pass (Tier 1 integrity/security + Tier 2 features + icon fixes).
 
@@ -46,6 +46,63 @@ Release-readiness pass (Tier 1 integrity/security + Tier 2 features + icon fixes
 - **Security section** in desktop Settings summarizing capture shield, verified
   updates and local-only sessions.
 
+### Added — Tier 2 features (trusted devices, resume, Security Center, storage, theming, Linux)
+
+- **Trusted devices & trusted reconnect (`mode=TRUSTED`)**: explicit opt-in
+  "Trust this device" after QR/code pairing pins the peer's Ed25519 + ML-DSA-65
+  identity in a local trust store (`trust.json`) protected by an HMAC-SHA-256
+  tag with a separate random key (`trust.key`). Tampered stores, a missing key
+  with existing entries, or corrupt JSON fail closed (entries dropped, warning
+  surfaced, trusted receive refuses to arm until a device is re-paired).
+  Trusted reconnect performs a hybrid `IdentityAuth` handshake with ledger
+  `TRUSTED_RECONNECT` capability, generic uniform failure for unknown peers,
+  and offers a Trusted devices screen on desktop and Android (forget, paired
+  date, fingerprint, phrase).
+- **Trusted receive & Trusted-only mode**: arm a 5-minute "Trusted receive"
+  window (`arm_trusted_receive`) so an already-trusted device can send without
+  scanning; the advert switches to `role=receiving`, `offer=false`. Auto-disarms
+  on expiry, app background (`set_foreground{active:false}`), network IP
+  change, user Stop, opening a pairing offer, app quit/arming again, forgetting
+  the device, disconnect-all, or a successful TRUSTED auth. Trusted-only mode
+  blocks new QR/code `start_offer`/`join_qr`/`join_code` with a clear message
+  and revokes an open offer when enabled.
+- **In-session reconnect/resume (doc 06 §10)**: control-connection loss enters
+  a Reconnecting state with an absolute 10-minute grace deadline. The receiver
+  keeps pending files, rotates single-use `ResumeGrant` tokens, bumps the
+  epoch, retires old tickets/streams and accepts `ResumeAuth` over a pinned
+  `liora-ctrl/1` TLS connection on the data listener; the sender verifies
+  `ResumeAck`, restores from `TransferState` and reopens data channels for
+  missing parts. UIs show reconnect progress/countdown and a restored banner;
+  activity notes the resume. Unit + end-to-end loopback tests cover MAC/token/
+  epoch/grace validation and a real control drop that resumes to completion.
+- **Security Center**: desktop (Ctrl+7) and Android screens showing protocol/
+  cipher suite, trusted-device count and warnings, this device's identity
+  fingerprint, trusted-only and storage layout, the in-memory-only notice, and
+  a capped newest-first in-memory security activity feed (no file names/paths,
+  never persisted, cleared on restart).
+- **Single-folder storage layout**: choose category folders (default) or a
+  single destination root (`set_storage`, persisted in `settings.json`) with a
+  save-folder picker on desktop; both layouts publish under
+  `<root>/<Category>/...` with no extra Liora nesting in single-folder mode.
+- **Appearance themes & reduced motion**: System / Light / Dark theme modes
+  persisted on both platforms (Android fully applies light/dark palettes and
+  system chrome; desktop applies the resolved theme to egui chrome, with
+  individual screens still using the dark brand palette constants in places),
+  plus a Reduce motion preference (Android disables animations; desktop stores
+  and applies motion preference plumbing).
+- **Localization readiness**: Flutter ARB scaffolding (`flutter_localizations`,
+  `intl`, `l10n.yaml`, `app_en.arb`, generated bindings), locale-aware
+  timestamps, Home screen strings and localized Material delegates. Remaining
+  hard-coded strings and the Hindi plan are documented in
+  `docs/LOCALIZATION.md`; desktop stays English-only with an in-app note.
+- **Linux packaging (M5 scaffold)**: `desktop/installer/linux/` contains a
+  `.desktop` entry, AppStream metadata, `.deb` control and `.rpm` spec
+  templates, icons from the brand export, and
+  `build-linux-packages.sh` (deb/rpm/AppImage). CI gains a Linux desktop test
+  + packaging smoke job and the release workflow adds a `linux-package` job
+  uploading AppImage/deb/rpm artifacts into the draft release. These Linux
+  artifacts are built on Linux CI, not on the Windows dev machine.
+
 ### Fixed
 
 - **Windows / installer icon was half-shown or cropped**: the brand exporter
@@ -59,16 +116,45 @@ Release-readiness pass (Tier 1 integrity/security + Tier 2 features + icon fixes
 
 ### Verification
 
-- Rust core + desktop test suites, Flutter analyze/test, release APK and
-  Windows installer rebuilt and checksummed locally.
+- Rust core workspace tests pass offline (`liora-core`: 15 unit + 12 loopback
+  tests, including trusted receive/reconnect, tampered trust store, single
+  folder storage, trusted-only blocking and resume after a real control
+  connection drop; other workspace crates green). Desktop tests pass (21,
+  including UI prefs/theme tests). Flutter tests pass (14) and analyze has no
+  errors/warnings (only pre-existing/Flutter deprecation infos).
+- Release-mode Android APK and Windows desktop exe + Inno Setup installer
+  rebuilt (`--release`), SBOM/checksums/release notes regenerated, artifacts
+  copied to `dist/` and the owner's Desktop.
+- Signing state for this local build: the APK is release-mode but uses the
+  debug signing key because no Android release keystore/`key.properties` or
+  `LIORA_KEYSTORE_*` secrets are configured; the desktop exe and installer are
+  Authenticode-unsigned because no Windows certificate is configured. These are
+  local release-mode artifacts, not owner-signed public releases.
+- Linux packages and CI workflows could not be executed in this Windows-only
+  environment; they are verified only by syntax/template review.
 - Android runtime flows requiring a physical device (Share Sheet, foreground
   notification permission, QR camera) remain device-verification items.
 
 ### Known limitations / next up
 
-- Trusted devices list, trusted reconnect (`mode=TRUSTED`), full Security
-  Center, single-folder storage mode, light/system theme, localization and
-  Linux packaging are not part of this release.
-- Real Android release keystore and Windows code-signing certificate are
-  owner-supplied secrets; builds without them deliberately warn (debug-signed
-  APK / unsigned exe) and should not be published as final.
+- **Deferred P1 items (doc 10 §3.3/§3.4)** not in this release: trusted
+  auto-accept rules (per category/size/time-window), network-safety automation
+  rules, in-app help/FAQ, optional terminal CLI, per-category custom
+  destinations, and a completed Hindi translation. Android has the English ARB
+  catalog and localization infrastructure; most non-Home screens still contain
+  inline English strings (tracked in `docs/LOCALIZATION.md`).
+- **Theme coverage:** Android light/dark/system is complete; desktop theme
+  switching currently restyles egui chrome while many screen widgets still
+  draw with the dark palette constants and need a follow-up palette pass.
+- **Localization coverage:** English ships in v1.0; Hindi is marked "coming
+  after v1.0" in Settings. Desktop has no string catalog yet.
+- **Linux:** packaging templates, build script and CI jobs are committed, but
+  packages were not built or runtime-tested locally (Windows-only environment);
+  they require the Linux CI runner or a Linux host. Linux packages are unsigned.
+- **Real Android release keystore and Windows code-signing certificate** are
+  owner-supplied secrets; release-mode builds without them deliberately warn
+  and fall back to debug-key signing (APK) or unsigned exe/installer, and
+  should not be published as final until the owner provides signing secrets.
+- Published GitHub Releases and local runtime verification on physical devices
+  (QR camera, Share Sheet, foreground service notifications, installer UAC/
+  firewall flow, cross-device trusted reconnect/resume) remain outstanding.

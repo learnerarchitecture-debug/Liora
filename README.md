@@ -22,7 +22,7 @@
 > **Liora** *(lee-OR-ah, /liˈɔːrə/)* — from Hebrew *or* (אוֹר, light): **“my light.”**
 > Two nearby devices, one private beam: files travel directly over your local network, end to end encrypted, with **no account, no cloud, and no internet requirement**.
 
-> ⚠️ **Project status:** the v1.0 specification set, brand pack, secure core engine, and both app UIs are implemented. The Rust core passes its full test suite — including end-to-end loopback transfers over the real `liora/1` protocol — and building from source produces **unsigned, test-only** Android APK and Windows installer artifacts. **No signed or publicly published releases yet:** signing, the independent security review, and CI hardening land before v1.0. “Liora” is a working name pending trademark/domain clearance.
+> ⚠️ **Project status:** the v1.0 specification set, brand pack, secure core engine, and both app UIs are implemented, including the Tier 2 feature set (trusted devices/reconnect, trusted receive, in-session resume, Security Center, single-folder storage, light/system themes, localization scaffolding and Linux packaging templates/CI). The Rust core passes its full test suite — including end-to-end loopback transfers, trusted reconnect and resume after a dropped control connection over the real `liora/1` protocol — and building from source produces **release-mode** Android APK and Windows installer artifacts. **No owner-signed or publicly published releases yet:** without owner-supplied signing secrets the APK falls back to the debug key and the Windows artifacts are unsigned; the independent security review, real release keys and CI verification on GitHub land before v1.0. Linux packages are built by the Linux CI job, not on the Windows dev machine. “Liora” is a working name pending trademark/domain clearance.
 
 ---
 
@@ -101,7 +101,7 @@ Liora is a peer-to-peer file transfer app. Tap **Receive** on one device, scan a
 
 ### 🎛 Automation (P1 — all off by default, all locally stored)
 
-Trusted-device reconnect · auto-accept rules for trusted devices (per category/size/time-window; **never** for dangerous manifests) · wait-for-files / armed Trusted receive · auto-open destination folder (never for flagged sessions) · launch at login · single-folder storage mode · per-category destinations · “ask where to save each time” · optional terminal CLI · Hindi localization. Automation never bypasses the receiver's Accept gate or the arrival-time content gate.
+**Implemented:** trusted-device reconnect (hybrid identity verification, no QR/code needed), wait-for-files / armed Trusted receive (5-minute window, auto-disarms on background, network change, Stop, offer open, forget or disconnect), trusted-only mode, auto-open destination folder (never for flagged sessions), launch at login, single-folder storage mode, light/system/dark themes, and the Security Center with in-memory activity. **Deferred to the next P1 pass (not in this release):** auto-accept rules for trusted devices, network-safety automation rules, in-app help/FAQ, optional terminal CLI, per-category custom destinations, and the Hindi translation (Android ARB localization scaffolding and English UI are ready; see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md)). Automation never bypasses the receiver's Accept gate or the arrival-time content gate.
 
 ### ♿ Accessibility & polish
 
@@ -115,7 +115,7 @@ Material 3 on Android, custom GPU-drawn UI on desktop (brand motion with reduced
 |---|---|---|---|
 | 🤖 **Android** | Android 10 (API 29) → Android 17+ (target API 37) | Flutter 3.50+ UI + shared Rust core (`flutter_rust_bridge`) | Signed per-ABI + universal APKs (v2/v3+) |
 | 🪟 **Windows** | Windows 10 22H2+ / Windows 11, x64 | Native Rust `egui`/`eframe` on `wgpu` — no Electron, no WebView, no JS runtime | Authenticode-signed `Liora-Setup-<version>-x64.exe` + optional portable ZIP |
-| 🐧 **Linux** *(after Windows parity, M5)* | Ubuntu 22.04+/24.04, Debian 12+, Fedora 40+, x86_64 | Same native Rust desktop app | AppImage, `.deb`, `.rpm` |
+| 🐧 **Linux** *(M5; packaging templates + CI added, build on Linux pending)* | Ubuntu 22.04+/24.04, Debian 12+, Fedora 40+, x86_64 | Same native Rust desktop app | AppImage, `.deb`, `.rpm` via `desktop/installer/linux/build-linux-packages.sh` and CI |
 
 Both devices must share a reachable LAN (same Wi-Fi/hotspot/switch). Guest networks and AP/client isolation block device-to-device traffic — a phone hotspot usually works.
 
@@ -155,7 +155,7 @@ Open [`brand/brand-board.html`](brand/brand-board.html) in any browser for the o
 
 ## 🔨 Building from source
 
-> **Status:** the secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Building from source produces **unsigned, test-only** artifacts; the core test suite (98 tests, including end-to-end loopback transfers) passes. Signing, the independent security review, and CI hardening land before v1.0.
+> **Status:** the secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Building from source produces **release-mode** artifacts; without owner signing secrets the APK is debug-key-signed and the Windows exe/installer are unsigned, so they are not publishable final builds. The core/desktop/Android test suites pass locally. Real release signing, the independent security review and CI verification on GitHub land before v1.0.
 
 Planned layout (see [doc 04 §2](docs/04_SYSTEM_ARCHITECTURE.md)):
 
@@ -175,7 +175,7 @@ liora/
 Toolchain baseline (pinned per [doc 12 §2](docs/12_BUILD_RELEASE_AND_SIGNING.md)): Rust stable (edition 2024, MSVC on Windows), Flutter 3.50.x stable + Dart, Android SDK API 37 + NDK r30, OpenJDK 21, VS 2022 Build Tools, CMake, Inno Setup 6, Node 22 (brand tooling).
 
 ```powershell
-# 1) Core workspace — full test suite (98 tests, incl. end-to-end loopback transfers)
+# 1) Core workspace — full test suite (incl. end-to-end loopback, trusted and resume tests)
 cd core
 cargo test --workspace
 cd ..
@@ -192,7 +192,14 @@ cd ..
 cd desktop
 cargo build --release -p liora-desktop   # -> target/release/liora-desktop.exe
 iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-0.1.0.exe
+cd ..
+
+# 4) Linux (on a Linux host) — release binary + .deb/.rpm/AppImage
+cd desktop && cargo build --release --locked -p liora-desktop && cd ..
+bash desktop/installer/linux/build-linux-packages.sh 0.1.0 amd64 dist
 ```
+
+Localization notes (Android ARB setup, remaining hard-coded strings, how to add Hindi): [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md). Linux packaging details: [`desktop/installer/linux/README.md`](desktop/installer/linux/README.md).
 
 Quality gates G1–G5 (core proof → alpha installables → beta → v1.0 → Linux) and the Definition of Done are defined in [doc 11](docs/11_TEST_AND_SECURITY_VERIFICATION.md); every public release passes them.
 

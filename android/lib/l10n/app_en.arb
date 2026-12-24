@@ -1,0 +1,20 @@
+{
+  "@@locale": "en",
+  "appTitle": "Liora",
+  "tagline": "Yours alone. Nearby.",
+  "homeSubtitle": "Direct, encrypted transfer — no cloud in between.",
+  "quickTrusted": "Trusted",
+  "quickSecurity": "Security",
+  "quickSecuritySubtitle": "Center & activity",
+  "receiveFiles": "Receive files",
+  "sendFiles": "Send files",
+  "trustedOnlyOn": "Trusted-only on",
+  "settings": "Settings",
+  "back": "Back",
+  "cancel": "Cancel",
+  "done": "Done",
+  "storageSingleFolder": "Single folder",
+  "storageCategoryFolders": "Category folders",
+  "trustedNoDevices": "No trusted devices yet",
+  "securityCenter": "Security"
+}
