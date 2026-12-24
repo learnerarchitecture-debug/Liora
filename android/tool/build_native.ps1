@@ -22,16 +22,23 @@ $JniLibs  = Join-Path $RepoRoot 'android\android\app\src\main\jniLibs'
 # them on PATH / in environment variables. Only add the devtools folders when
 # they actually exist, and prefer the caller's ANDROID_HOME / ANDROID_NDK_HOME.
 $DevTools = if ($env:LIORA_DEVTOOLS) { $env:LIORA_DEVTOOLS } else { 'E:\devtools' }
-$extraPaths = @(
-    (Join-Path $DevTools 'nasm\nasm-2.16.03'),
-    (Join-Path $DevTools 'rustup\toolchains\stable-x86_64-pc-windows-msvc\bin'),
-    (Join-Path $DevTools 'cargo\bin')
-) | Where-Object { Test-Path $_ }
+# Guard against a missing dev drive (CI runners have no E:): only probe the
+# sub-paths when the devtools root actually exists, and never let a missing
+# drive throw under $ErrorActionPreference='Stop'. CI already has
+# cargo/rustc/cargo-ndk on PATH, so skipping these there is correct.
+$extraPaths = @()
+if (Test-Path -LiteralPath $DevTools -ErrorAction SilentlyContinue) {
+    $extraPaths = @(
+        (Join-Path $DevTools 'nasm\nasm-2.16.03'),
+        (Join-Path $DevTools 'rustup\toolchains\stable-x86_64-pc-windows-msvc\bin'),
+        (Join-Path $DevTools 'cargo\bin')
+    ) | Where-Object { Test-Path -LiteralPath $_ -ErrorAction SilentlyContinue }
+}
 if ($extraPaths.Count -gt 0) {
     $env:Path = (@($extraPaths) + @($env:Path)) -join ';'
 }
 
-if (-not $env:ANDROID_HOME -and (Test-Path (Join-Path $DevTools 'android-sdk'))) {
+if (-not $env:ANDROID_HOME -and (Test-Path -LiteralPath (Join-Path $DevTools 'android-sdk') -ErrorAction SilentlyContinue)) {
     $env:ANDROID_HOME = Join-Path $DevTools 'android-sdk'
 }
 if (-not $env:ANDROID_HOME -and $env:ANDROID_SDK_ROOT) {
