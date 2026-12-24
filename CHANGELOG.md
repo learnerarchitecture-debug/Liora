@@ -103,6 +103,22 @@ Release-readiness pass (Tier 1 integrity/security + Tier 2 features + icon fixes
   uploading AppImage/deb/rpm artifacts into the draft release. These Linux
   artifacts are built on Linux CI, not on the Windows dev machine.
 
+### Added — transfer speed & progress UI
+
+- **Parallel chunked transfer (torrent-style)**: the sender now uses the data
+  channel credits the receiver already grants (`initial_credits`, doc 06 §7.4)
+  to keep up to 8 parts in flight per stream instead of one, across the 8
+  parallel data streams. Large files saturate the LAN link instead of waiting
+  for a per-part acknowledge round-trip; retry, resume and per-part hash
+  verification are unchanged (the loopback suite covers multi-part and
+  resume-after-drop transfers).
+- **Steady speed meter**: transfer speed is now an exponential moving average
+  (~0.8 s) rather than a raw per-200 ms delta, so it no longer oscillates
+  between 0 and a spike as 4 MiB parts are acknowledged.
+- **Elapsed time & ETA**: both the Android and desktop transfer screens now
+  show elapsed time and an estimated time remaining (`ProgressView` gained
+  additive `elapsed_ms` / `eta_ms` fields).
+
 ### Fixed
 
 - **Windows / installer icon was half-shown or cropped**: the brand exporter
