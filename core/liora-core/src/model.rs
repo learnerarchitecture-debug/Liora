@@ -121,6 +121,13 @@ pub struct ProgressView {
     pub current_file: String,
     /// Percent complete (0-100).
     pub percent: f64,
+    /// Milliseconds since the transfer session began.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// Estimated milliseconds until completion; `0` when not yet estimable
+    /// (speed unknown or nothing left to send).
+    #[serde(default)]
+    pub eta_ms: u64,
 }
 
 /// Terminal outcome shown on the completion/failure screen.

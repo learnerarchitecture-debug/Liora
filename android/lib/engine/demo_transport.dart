@@ -422,7 +422,10 @@ class DemoEngine implements EngineTransport {
     final baseSpeed = totalBytes / (_totalTransferMs / 1000);
     final speed = _phase == 'paused'
         ? 0.0
-        : baseSpeed * (0.92 + 0.12 * math.sin(elapsed / 400));
+        : baseSpeed * (0.96 + 0.06 * math.sin(elapsed / 700));
+    final etaMs = (_phase == 'paused' || fraction >= 1.0)
+        ? 0
+        : (_totalTransferMs - elapsed).round().clamp(0, _totalTransferMs);
     return <String, dynamic>{
       'total_bytes': totalBytes,
       'done_bytes': doneBytes,
@@ -431,6 +434,8 @@ class DemoEngine implements EngineTransport {
       'bytes_per_sec': speed,
       'current_file': currentFile,
       'percent': fraction * 100,
+      'elapsed_ms': elapsed,
+      'eta_ms': etaMs,
     };
   }
 

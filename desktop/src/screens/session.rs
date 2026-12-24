@@ -781,6 +781,14 @@ pub fn progress_ui(app: &mut LioraApp, ui: &mut Ui) {
                                 .font(body(12.5))
                                 .color(TEXT_SECONDARY),
                             );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Elapsed {}",
+                                    ui::format_duration(p.elapsed_ms)
+                                ))
+                                .font(body(12.5))
+                                .color(TEXT_SECONDARY),
+                            );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.vertical(|ui| {

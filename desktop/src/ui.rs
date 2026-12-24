@@ -44,6 +44,19 @@ pub fn format_mmss(ms: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+/// `h:mm:ss` (past an hour) or `m:ss` elapsed-duration text.
+pub fn format_duration(ms: u64) -> String {
+    let secs = ms / 1000;
+    let hours = secs / 3600;
+    let minutes = (secs % 3600) / 60;
+    let seconds = secs % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 pub fn format_eta(remaining_bytes: u64, bytes_per_sec: u64) -> String {
     if bytes_per_sec == 0 || remaining_bytes == 0 {
         return String::new();

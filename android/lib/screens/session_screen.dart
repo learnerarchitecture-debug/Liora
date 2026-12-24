@@ -603,6 +603,16 @@ class _TransferBody extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
         ),
+        if (progress != null && !reconnecting) ...<Widget>[
+          const SizedBox(height: 4),
+          Center(
+            child: Text(
+              'Elapsed ${formatDuration(progress.elapsedMs)} · ${formatEta(progress.etaMs)}',
+              style: LioraText.caption,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Center(
           child: Pill(

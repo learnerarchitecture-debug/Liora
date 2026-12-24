@@ -33,7 +33,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev \
             libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev \
-            libwayland-dev libgl1-mesa-dev libegl1-mesa-dev rpm
+            libwayland-dev libgl1-mesa-dev libegl1-mesa-dev rpm squashfs-tools
       - name: Build desktop release binary (Linux)
         working-directory: desktop
         run: cargo build --release --locked -p liora-desktop

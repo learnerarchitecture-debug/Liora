@@ -574,140 +574,170 @@ pub(crate) fn sender_worker(
         ctx.fail_gen(generation, 2004);
         return;
     }
+    // Pipeline depth granted by the receiver in DataAuthOk (doc 06 §7.4).
+    // Dispatch up to this many parts before waiting for their PartAcks so the
+    // data connection stays saturated (torrent-style chunk parallelism) instead
+    // of keeping a single 4 MiB part in flight per stream.
+    let pipeline_depth = ok.initial_credits.max(1) as usize;
     secret.zeroize();
-    wdbg!("sender worker stream={stream_id} DataAuth ok, dispatching");
+    wdbg!(
+        "sender worker stream={stream_id} DataAuth ok, dispatching (pipeline depth {pipeline_depth})"
+    );
 
-    let mut retry_job: Option<usize> = None;
+    // Nacked jobs awaiting a re-send, drained first by the next dispatch batch.
+    let mut retry_queue: Vec<usize> = Vec::new();
     loop {
-        // Pick up work, waiting while paused or cancelled.
-        let job_idx = {
-            let mut st = ctx.shared.lock().unwrap();
-            loop {
-                if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
-                    return;
-                }
-                if st.paused || st.pause_requested {
-                    st = ctx.cond.wait(st).unwrap();
-                    continue;
-                }
-                if let Some(j) = retry_job.take() {
-                    if !st.acked[j] {
-                        st.unacked += 1;
-                        break j;
+        // --- Dispatch phase: send up to `pipeline_depth` parts. ------------
+        // Each picked part keeps the existing per-job accounting (`next_job`
+        // cursor, `unacked`, `acked`, `ack_status`), so resume/retry/verify are
+        // unchanged; only the number of parts in flight per stream grows.
+        let mut sent: Vec<usize> = Vec::new();
+        while sent.len() < pipeline_depth {
+            // Pick one job, waiting while paused or cancelled. `usize::MAX`
+            // means "no work left" (handled after the batch, not an exit).
+            let job_idx = {
+                let mut st = ctx.shared.lock().unwrap();
+                loop {
+                    if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
+                        return;
                     }
-                    continue;
-                }
-                while st.next_job < st.jobs.len() && st.acked[st.next_job] {
+                    if st.paused || st.pause_requested {
+                        st = ctx.cond.wait(st).unwrap();
+                        continue;
+                    }
+                    if let Some(j) = retry_queue.pop() {
+                        if !st.acked[j] {
+                            st.unacked += 1;
+                            break j;
+                        }
+                        continue;
+                    }
+                    while st.next_job < st.jobs.len() && st.acked[st.next_job] {
+                        st.next_job += 1;
+                    }
+                    if st.next_job >= st.jobs.len() {
+                        break usize::MAX;
+                    }
+                    let idx = st.next_job;
                     st.next_job += 1;
+                    st.unacked += 1;
+                    break idx;
                 }
-                if st.next_job >= st.jobs.len() {
+            };
+            if job_idx == usize::MAX {
+                break;
+            }
+            let (file_ord, entry_index, part_index, part_count) = {
+                let st = ctx.shared.lock().unwrap();
+                let j = &st.jobs[job_idx];
+                (
+                    j.file_ord,
+                    j.entry_index,
+                    j.part_index,
+                    st.file_part_counts[j.file_ord],
+                )
+            };
+            let sf = &ctx.manifest.files[file_ord];
+            let payload = match read_source_part(&sf.absolute_path, sf.size, part_index) {
+                Ok(p) => p,
+                Err(_) => {
+                    {
+                        let mut st = ctx.shared.lock().unwrap();
+                        st.unacked = st.unacked.saturating_sub(1);
+                    }
+                    ctx.fail_gen(generation, 2007);
                     return;
                 }
-                let idx = st.next_job;
-                st.next_job += 1;
-                st.unacked += 1;
-                break idx;
-            }
-        };
-        let (file_ord, entry_index, part_index, part_count) = {
-            let st = ctx.shared.lock().unwrap();
-            let j = &st.jobs[job_idx];
-            (
-                j.file_ord,
-                j.entry_index,
-                j.part_index,
-                st.file_part_counts[j.file_ord],
-            )
-        };
-        let sf = &ctx.manifest.files[file_ord];
-        let payload = match read_source_part(&sf.absolute_path, sf.size, part_index) {
-            Ok(p) => p,
-            Err(_) => {
-                {
-                    let mut st = ctx.shared.lock().unwrap();
-                    st.unacked = st.unacked.saturating_sub(1);
-                }
+            };
+            if payload.len() as u64 != expected_part_len(sf.size, part_count, part_index) {
+                let mut st = ctx.shared.lock().unwrap();
+                st.unacked = st.unacked.saturating_sub(1);
+                drop(st);
                 ctx.fail_gen(generation, 2007);
                 return;
             }
-        };
-        if payload.len() as u64 != expected_part_len(sf.size, part_count, part_index) {
-            let mut st = ctx.shared.lock().unwrap();
-            st.unacked = st.unacked.saturating_sub(1);
-            drop(st);
-            ctx.fail_gen(generation, 2007);
-            return;
-        }
-        let hash = liora_transfer::hash_part(&payload);
-        {
-            let mut st = ctx.shared.lock().unwrap();
-            if st.cancelled || st.generation != generation {
-                return;
+            let hash = liora_transfer::hash_part(&payload);
+            {
+                let mut st = ctx.shared.lock().unwrap();
+                if st.cancelled || st.generation != generation {
+                    return;
+                }
+                st.files[file_ord].part_hashes[part_index as usize] = Some(hash);
             }
-            st.files[file_ord].part_hashes[part_index as usize] = Some(hash);
-        }
-        let header = DataHeader {
-            file_index: entry_index,
-            part_index,
-            payload_len: payload.len() as u32,
-            part_hash: hash,
-        };
-        let frame = match framing::encode_data_frame(&header, &payload) {
-            Ok(f) => f,
-            Err(_) => {
+            let header = DataHeader {
+                file_index: entry_index,
+                part_index,
+                payload_len: payload.len() as u32,
+                part_hash: hash,
+            };
+            let frame = match framing::encode_data_frame(&header, &payload) {
+                Ok(f) => f,
+                Err(_) => {
+                    let mut st = ctx.shared.lock().unwrap();
+                    st.unacked = st.unacked.saturating_sub(1);
+                    drop(st);
+                    ctx.fail_gen(generation, 2014);
+                    return;
+                }
+            };
+            if conn.write_all(&frame).and_then(|_| conn.flush()).is_err() {
+                wdbg!(
+                    "sender worker stream={stream_id} DATA write failed file={entry_index} part={part_index}"
+                );
                 let mut st = ctx.shared.lock().unwrap();
                 st.unacked = st.unacked.saturating_sub(1);
                 drop(st);
                 ctx.fail_gen(generation, 2014);
                 return;
             }
-        };
-        if conn.write_all(&frame).and_then(|_| conn.flush()).is_err() {
             wdbg!(
-                "sender worker stream={stream_id} DATA write failed file={entry_index} part={part_index}"
+                "sender worker stream={stream_id} DATA sent file={entry_index} part={part_index} len={}",
+                payload.len()
             );
-            let mut st = ctx.shared.lock().unwrap();
-            st.unacked = st.unacked.saturating_sub(1);
-            drop(st);
-            ctx.fail_gen(generation, 2014);
+            sent.push(job_idx);
+        }
+
+        // Nothing dispatched and nothing in flight: this stream is done.
+        if sent.is_empty() {
             return;
         }
-        wdbg!(
-            "sender worker stream={stream_id} DATA sent file={entry_index} part={part_index} len={}",
-            payload.len()
-        );
-        // Wait for the PartAck routed through the control session thread.
-        let status = {
-            let mut st = ctx.shared.lock().unwrap();
-            loop {
-                if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
+
+        // --- Reap phase: collect the PartAcks (routed through the control
+        // session thread) for the parts just sent, in FIFO order. ----------
+        for job_idx in sent {
+            let status = {
+                let mut st = ctx.shared.lock().unwrap();
+                loop {
+                    if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
+                        return;
+                    }
+                    if let Some(s) = st.ack_status[job_idx].take() {
+                        break s;
+                    }
+                    let (g, _) = ctx
+                        .cond
+                        .wait_timeout(st, Duration::from_millis(200))
+                        .unwrap();
+                    st = g;
+                }
+            };
+            if status == 2 {
+                let mut st = ctx.shared.lock().unwrap();
+                if st.generation != generation {
                     return;
                 }
-                if let Some(s) = st.ack_status[job_idx].take() {
-                    break s;
+                st.attempts[job_idx] = st.attempts[job_idx].saturating_add(1);
+                if st.attempts[job_idx] >= 3 {
+                    if st.fail_reason.is_none() {
+                        st.fail_reason = Some(2005);
+                    }
+                    st.cancelled = true;
+                    ctx.cond.notify_all();
+                    return;
                 }
-                let (g, _) = ctx
-                    .cond
-                    .wait_timeout(st, Duration::from_millis(200))
-                    .unwrap();
-                st = g;
+                drop(st);
+                retry_queue.push(job_idx);
             }
-        };
-        if status == 2 {
-            let mut st = ctx.shared.lock().unwrap();
-            if st.generation != generation {
-                return;
-            }
-            st.attempts[job_idx] = st.attempts[job_idx].saturating_add(1);
-            if st.attempts[job_idx] >= 3 {
-                if st.fail_reason.is_none() {
-                    st.fail_reason = Some(2005);
-                }
-                st.cancelled = true;
-                ctx.cond.notify_all();
-                return;
-            }
-            retry_job = Some(job_idx);
         }
     }
 }

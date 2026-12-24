@@ -182,6 +182,8 @@ class ProgressInfo {
     required this.bytesPerSec,
     required this.currentFile,
     required this.percent,
+    this.elapsedMs = 0,
+    this.etaMs = 0,
   });
 
   final int totalBytes;
@@ -191,6 +193,12 @@ class ProgressInfo {
   final double bytesPerSec;
   final String currentFile;
   final double percent;
+
+  /// Milliseconds since the transfer session began.
+  final int elapsedMs;
+
+  /// Estimated milliseconds until completion; `0` when not yet estimable.
+  final int etaMs;
 
   /// Byte-accurate fraction in 0..1. Falls back to `percent` when byte
   /// counters are not available yet.
@@ -212,6 +220,8 @@ class ProgressInfo {
         bytesPerSec: jsonDouble(json['bytes_per_sec']),
         currentFile: jsonString(json['current_file']),
         percent: jsonDouble(json['percent']),
+        elapsedMs: jsonInt(json['elapsed_ms']),
+        etaMs: jsonInt(json['eta_ms']),
       );
 }
 

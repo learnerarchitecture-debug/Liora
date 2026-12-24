@@ -2335,10 +2335,14 @@ fn sender_run(
     let mut session_ok_sent = false;
     let mut verified_count = 0u32;
     let mut paused = false;
+    let session_start = Instant::now();
     let mut last_progress = Instant::now();
     let mut last_done = 0u64;
     let mut last_speed_t = Instant::now();
     let mut bps = 0u64;
+    // Smoothed speed (EMA over ~0.8s) so the meter does not oscillate between
+    // 0 and a spike as 4 MiB parts are acknowledged.
+    let mut bps_f = 0f64;
 
     loop {
         // Debug test hook: drop only once a resume grant has been stored, so
@@ -2470,7 +2474,12 @@ fn sender_run(
             let now = Instant::now();
             let dt = now.duration_since(last_speed_t).as_secs_f64();
             if dt > 0.0 {
-                bps = ((done.saturating_sub(last_done)) as f64 / dt) as u64;
+                // Exponential moving average (~0.8s time constant) instead of a
+                // raw per-window delta: `done_bytes` advances in acknowledged
+                // part jumps, so a raw delta oscillates between 0 and a spike.
+                let instant = (done.saturating_sub(last_done)) as f64 / dt;
+                bps_f = bps_f * 0.75 + instant * 0.25;
+                bps = bps_f as u64;
                 last_done = done;
                 last_speed_t = now;
             }
@@ -2478,6 +2487,12 @@ fn sender_run(
                 (done as f64 / total_bytes as f64 * 100.0).min(100.0)
             } else {
                 0.0
+            };
+            let remaining = total_bytes.saturating_sub(done);
+            let eta_ms = if bps > 0 && remaining > 0 {
+                (remaining as f64 / bps as f64 * 1000.0).min(u64::MAX as f64) as u64
+            } else {
+                0
             };
             set_progress(
                 inner,
@@ -2490,6 +2505,8 @@ fn sender_run(
                     bytes_per_sec: bps,
                     current_file: String::new(),
                     percent,
+                    elapsed_ms: session_start.elapsed().as_millis() as u64,
+                    eta_ms,
                 },
             );
         }
@@ -3162,10 +3179,14 @@ fn receiver_session(
     let mut accepted = false;
     let mut paused = false;
     let mut data_started = false;
+    let session_start = Instant::now();
     let mut last_progress = Instant::now();
     let mut last_done = 0u64;
     let mut last_speed_t = Instant::now();
     let mut bps = 0u64;
+    // Smoothed speed (EMA over ~0.8s) so the meter does not oscillate between
+    // 0 and a spike as 4 MiB parts are acknowledged.
+    let mut bps_f = 0f64;
     // Resume state (doc 06 §10).
     let mut resume_rx: Option<Receiver<ResumeCandidate>> = None;
     let mut grant: Option<ResumeGrantInfo> = None;
@@ -3467,7 +3488,12 @@ fn receiver_session(
                 let now = Instant::now();
                 let dt = now.duration_since(last_speed_t).as_secs_f64();
                 if dt > 0.0 {
-                    bps = ((vb.saturating_sub(last_done)) as f64 / dt) as u64;
+                    // Exponential moving average (~0.8s time constant) instead of
+                    // a raw per-window delta, so the meter stays steady as parts
+                    // are acknowledged in jumps.
+                    let instant = (vb.saturating_sub(last_done)) as f64 / dt;
+                    bps_f = bps_f * 0.75 + instant * 0.25;
+                    bps = bps_f as u64;
                     last_done = vb;
                     last_speed_t = now;
                 }
@@ -3475,6 +3501,12 @@ fn receiver_session(
                     (vb as f64 / total as f64 * 100.0).min(100.0)
                 } else {
                     0.0
+                };
+                let remaining = total.saturating_sub(vb);
+                let eta_ms = if bps > 0 && remaining > 0 {
+                    (remaining as f64 / bps as f64 * 1000.0).min(u64::MAX as f64) as u64
+                } else {
+                    0
                 };
                 set_progress(
                     inner,
@@ -3487,6 +3519,8 @@ fn receiver_session(
                         bytes_per_sec: bps,
                         current_file: String::new(),
                         percent,
+                        elapsed_ms: session_start.elapsed().as_millis() as u64,
+                        eta_ms,
                     },
                 );
             }

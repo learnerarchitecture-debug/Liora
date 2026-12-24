@@ -23,6 +23,26 @@ String formatSpeed(num bytesPerSecond) {
   return '${formatBytes(bytesPerSecond, decimals: bytesPerSecond >= 1024 * 1024 ? 1 : 0)}/s';
 }
 
+/// Formats a duration in milliseconds as `m:ss` (or `h:mm:ss` past an hour),
+/// e.g. `4:32` or `1:05:03`. Returns an em dash for negative/unknown values.
+String formatDuration(int ms) {
+  if (ms.isNaN || ms.isInfinite || ms < 0) return '—';
+  final totalSeconds = ms ~/ 1000;
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  final mm = minutes.toString().padLeft(hours > 0 ? 2 : 1, '0');
+  final ss = seconds.toString().padLeft(2, '0');
+  return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
+}
+
+/// Formats an estimated-remaining duration. Returns `—` when not yet known
+/// (`etaMs <= 0`), otherwise e.g. `~4:32 left`.
+String formatEta(int etaMs) {
+  if (etaMs <= 0) return '—';
+  return '~${formatDuration(etaMs)} left';
+}
+
 /// Groups thousands with commas: `12345` → `12,345`.
 String formatCount(int value) {
   final negative = value < 0;

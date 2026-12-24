@@ -161,6 +161,10 @@ pub struct Progress {
     pub bytes_per_sec: u64,
     pub current_file: String,
     pub percent: f64,
+    /// Milliseconds since the transfer session began.
+    pub elapsed_ms: u64,
+    /// Estimated milliseconds until completion; `0` when not yet estimable.
+    pub eta_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
