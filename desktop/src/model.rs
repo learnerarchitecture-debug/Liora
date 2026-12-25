@@ -13,6 +13,9 @@ pub struct Snapshot {
     pub local_alias: String,
     pub local_role: String,
     pub peer_alias: Option<String>,
+    /// Short fingerprint of the peer's hybrid identity for out-of-band
+    /// verification (`None` before a peer identity is established).
+    pub peer_fingerprint: Option<String>,
     pub phrase: Option<String>,
     pub mode: Option<String>,
     pub session_id_short: Option<String>,

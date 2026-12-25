@@ -294,6 +294,11 @@ pub struct Snapshot {
     pub local_role: String,
     /// Peer alias when known.
     pub peer_alias: Option<String>,
+    /// Short fingerprint of the peer's hybrid public identity, shown so a user
+    /// can confirm out-of-band that they are paired with the expected device.
+    /// `None` before a peer identity is established.
+    #[serde(default)]
+    pub peer_fingerprint: Option<String>,
     /// Verification phrase.
     pub phrase: Option<String>,
     /// Pairing mode (`qr`/`code`).

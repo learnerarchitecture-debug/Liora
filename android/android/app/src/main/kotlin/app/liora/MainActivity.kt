@@ -323,7 +323,7 @@ class MainActivity : FlutterActivity() {
     private fun getVersionInfo(): Map<String, Any> {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val versionName = info.versionName ?: "0.1.2"
+            val versionName = info.versionName ?: "0.1.3"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
             } else {
@@ -332,7 +332,7 @@ class MainActivity : FlutterActivity() {
             }
             mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
         } catch (_: Throwable) {
-            mapOf("versionName" to "0.1.2", "versionCode" to 3)
+            mapOf("versionName" to "0.1.3", "versionCode" to 4)
         }
     }
 

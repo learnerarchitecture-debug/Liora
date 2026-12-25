@@ -391,6 +391,19 @@ class _ConnectingBody extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: LioraText.monoStrong.copyWith(fontSize: 16, letterSpacing: 1),
                 ),
+                if ((snap.peerFingerprint ?? '').isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Device fingerprint',
+                    style: LioraText.caption.copyWith(color: LioraColors.slate500),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    snap.peerFingerprint!,
+                    textAlign: TextAlign.center,
+                    style: LioraText.mono.copyWith(fontSize: 12, letterSpacing: 1),
+                  ),
+                ],
               ],
             ),
           ),

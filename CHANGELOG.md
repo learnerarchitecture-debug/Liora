@@ -2,10 +2,11 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
-## [Unreleased]
+## [0.1.3] - 2026-12-25
 
 Large-transfer quality-of-life features from the post-0.1.2 backlog. All are
-additive and keep the `liora/1` wire format unchanged, so 0.1.x peers interoperate.
+additive and keep the `liora/1` wire format unchanged, so 0.1.x peers
+interoperate.
 
 ### Added
 
@@ -19,6 +20,11 @@ additive and keep the `liora/1` wire format unchanged, so 0.1.x peers interopera
   Settings → Transfer speed (Android) or Settings → Transfer speed (desktop).
   `0` means unlimited. It applies live to an in-progress transfer and is
   persisted in `settings.json`.
+- **Peer identity fingerprint**: the session screen now shows a short
+  fingerprint of the peer's hybrid public identity next to the verification
+  phrase, so a user can confirm out-of-band that they are paired with the
+  expected device. (Trusted-device matching already pins the full identity; this
+  makes it visible.)
 - **Crash-safe metadata writes**: the trust store, `settings.json`, and desktop
   UI preferences are now written via a shared temp-file + `fsync` + atomic
   rename helper, so a power cut can never leave a truncated or zero-length
@@ -29,6 +35,17 @@ additive and keep the `liora/1` wire format unchanged, so 0.1.x peers interopera
 - `liora-storage` gained a small, safe FFI surface (`disk::free_space`,
   `atomic_write_bytes`) — the only FFI in the workspace; every other crate keeps
   `#![forbid(unsafe_code)]`.
+
+### Notes
+
+- Still pending (deliberately deferred because they need on-device verification
+  or rework of the Android storage path): automatic reconnect after a local
+  network change, and removing the Android receive stage→Downloads copy. The
+  transfer progress view already reports bytes, percent, speed, ETA and the
+  current file.
+- Android versionName 0.1.3 / versionCode 4; desktop 0.1.3. Windows artifacts
+  remain Authenticode-signed with the self-signed project certificate (SmartScreen
+  warns until a CA certificate is purchased).
 
 ## [0.1.2] - 2026-12-25
 

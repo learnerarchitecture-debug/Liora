@@ -335,6 +335,18 @@ fn session_short(id: &[u8; 16]) -> String {
     hex_encode(&id[..4])
 }
 
+/// Short display fingerprint of a hybrid public identity: the first 8 bytes of
+/// the identity bundle hash, hex, space-separated (e.g. `A1 B2 … `). Used for
+/// both the local device (Security Center) and the session peer.
+fn identity_fingerprint(identity: &liora_crypto::identity::IdentityPublic) -> String {
+    let hash = identity.bundle_hash();
+    hash[..8]
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Human-readable byte count for user-facing messages (e.g. "1.9 GiB").
 fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -847,14 +859,7 @@ impl EngineInner {
             .as_ref()
             .map(|p| !trust.contains_identity(&p.peer_identity))
             .unwrap_or(false);
-        let fingerprint = {
-            let hash = self.identity.lock().unwrap().public.bundle_hash();
-            hash[..8]
-                .iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let fingerprint = identity_fingerprint(&self.identity.lock().unwrap().public);
         let layout = st.snap.storage_layout.clone();
         let root = st.snap.download_root.clone();
         let trusted_count = st.snap.trusted_devices.len() as u32;
@@ -1195,6 +1200,7 @@ impl Engine {
         st.snap.manifest = None;
         st.snap.progress = None;
         st.snap.peer_alias = None;
+        st.snap.peer_fingerprint = None;
         st.snap.phrase = None;
         st.snap.mode = None;
         st.snap.session_id_short = None;
@@ -1457,6 +1463,7 @@ impl Engine {
         st.snap.progress = None;
         st.snap.error = None;
         st.snap.peer_alias = None;
+        st.snap.peer_fingerprint = None;
         st.snap.phrase = None;
         st.snap.mode = None;
         st.snap.session_id_short = None;
@@ -1875,6 +1882,7 @@ impl Engine {
             st.snap.result = None;
             st.snap.error = None;
             st.snap.peer_alias = None;
+            st.snap.peer_fingerprint = None;
             st.snap.phrase = None;
             st.snap.mode = None;
             st.snap.session_id_short = None;
@@ -2113,6 +2121,7 @@ fn start_session_thread(inner: &Arc<EngineInner>, info: SessionInfo) -> Result<(
         st.snap.phase = "connecting".into();
         st.snap.local_role = if is_sender { "sender" } else { "receiver" }.into();
         st.snap.peer_alias = info.peer_alias.clone();
+        st.snap.peer_fingerprint = Some(identity_fingerprint(&info.peer_identity));
         st.snap.phrase = Some(phrase);
         st.snap.mode = Some(mode);
         st.snap.session_id_short = Some(short);

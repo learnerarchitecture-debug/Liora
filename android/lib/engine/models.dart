@@ -539,6 +539,7 @@ class LioraSnapshot {
     required this.localAlias,
     required this.localRole,
     required this.peerAlias,
+    this.peerFingerprint,
     required this.phrase,
     required this.mode,
     required this.sessionIdShort,
@@ -571,6 +572,10 @@ class LioraSnapshot {
   final String localAlias;
   final String localRole; // "", "sender", "receiver"
   final String? peerAlias;
+
+  /// Short fingerprint of the peer's hybrid identity for out-of-band
+  /// verification; `null` before a peer identity is established.
+  final String? peerFingerprint;
   final String? phrase;
   final String? mode; // "qr" | "code"
   final String? sessionIdShort;
@@ -645,6 +650,7 @@ class LioraSnapshot {
       localAlias: jsonString(json['local_alias']),
       localRole: jsonString(json['local_role']),
       peerAlias: jsonStringOrNull(json['peer_alias']),
+      peerFingerprint: jsonStringOrNull(json['peer_fingerprint']),
       phrase: jsonStringOrNull(json['phrase']),
       mode: jsonStringOrNull(json['mode']),
       sessionIdShort: jsonStringOrNull(json['session_id_short']),

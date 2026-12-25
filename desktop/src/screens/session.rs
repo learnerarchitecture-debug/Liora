@@ -290,7 +290,7 @@ pub fn offer_ui(app: &mut LioraApp, ui: &mut Ui) {
             if let Some(phrase) = app.snap.phrase.clone() {
                 if !phrase.trim().is_empty() {
                     ui.add_space(12.0);
-                    phrase_card(ui, &phrase);
+                    phrase_card(ui, &phrase, app.snap.peer_fingerprint.as_deref());
                 }
             }
 
@@ -349,7 +349,7 @@ pub fn manifest_ui(app: &mut LioraApp, ui: &mut Ui) {
 
             if let Some(phrase) = app.snap.phrase.clone() {
                 if !phrase.trim().is_empty() {
-                    phrase_card(ui, &phrase);
+                    phrase_card(ui, &phrase, app.snap.peer_fingerprint.as_deref());
                     ui.add_space(12.0);
                 }
             }
@@ -697,7 +697,7 @@ pub fn progress_ui(app: &mut LioraApp, ui: &mut Ui) {
 
             if let Some(phrase) = app.snap.phrase.clone() {
                 if !phrase.trim().is_empty() {
-                    phrase_card(ui, &phrase);
+                    phrase_card(ui, &phrase, app.snap.peer_fingerprint.as_deref());
                     ui.add_space(12.0);
                 }
             }
@@ -1323,8 +1323,9 @@ fn default_message(phase: &str) -> &'static str {
 // Shared phrase card
 // ===========================================================================
 
-fn phrase_card(ui: &mut Ui, phrase: &str) {
+fn phrase_card(ui: &mut Ui, phrase: &str, fingerprint: Option<&str>) {
     let phrase = ui::clean_text(phrase.trim());
+    let fingerprint = fingerprint.map(|f| ui::clean_text(f.trim())).filter(|f| !f.is_empty());
     egui::Frame::NONE
         .fill(ui::tint(ION, 18))
         .stroke(Stroke::new(1.0, ui::tint(ION, 90)))
@@ -1352,6 +1353,17 @@ fn phrase_card(ui: &mut Ui, phrase: &str) {
                 )
                 .wrap(),
             );
+            if let Some(fp) = fingerprint {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Device fingerprint")
+                            .font(strong(11.5))
+                            .color(TEXT_DIM),
+                    );
+                    ui.label(RichText::new(fp).font(mono(12.0)).color(TEXT_SECONDARY));
+                });
+            }
         });
 }
 
