@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/file_cache.dart';
 import '../platform/media_import.dart';
 import '../platform/transfer_notification.dart';
 import 'demo_transport.dart';
@@ -538,16 +539,30 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> removeOutgoingAt(int index, String name) async {
     var localIndex = _picked.indexWhere((f) => f.name == name);
     if (localIndex < 0) localIndex = index;
-    if (localIndex >= 0 && localIndex < _picked.length) _picked.removeAt(localIndex);
+    String? removedPath;
+    if (localIndex >= 0 && localIndex < _picked.length) {
+      removedPath = _picked.removeAt(localIndex).path;
+    }
     _notify();
     if (_picked.isEmpty) return clearOutgoing();
-    return _pushOutgoing();
+    final error = await _pushOutgoing();
+    if (removedPath != null) {
+      // Free the outbox copy once the engine no longer tracks the selection.
+      unawaited(FileCache.deletePaths(<String>[removedPath]));
+    }
+    return error;
   }
 
   Future<String?> clearOutgoing() async {
+    final paths = _picked.map((f) => f.path).toList(growable: false);
     _picked.clear();
     _notify();
-    return command(<String, dynamic>{'cmd': 'clear_outgoing'});
+    final error = await command(<String, dynamic>{'cmd': 'clear_outgoing'});
+    if (paths.isNotEmpty) {
+      // Free cached outbox copies (large picks can be tens of GB).
+      unawaited(FileCache.deletePaths(paths));
+    }
+    return error;
   }
 
   Future<String?> _pushOutgoing() => command(<String, dynamic>{

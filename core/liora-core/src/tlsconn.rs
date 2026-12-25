@@ -23,6 +23,11 @@ macro_rules! cdbg {
     };
 }
 
+/// Maximum plaintext/TLS bytes rustls buffers internally per connection.
+/// Sized to hold a quarter of a 4 MiB part so framing does not degrade into
+/// 64 KiB round trips on high-throughput LAN links.
+const TLS_BUFFER_LIMIT: usize = 1024 * 1024;
+
 /// Client or server TLS stream over a TCP socket.
 pub enum TlsConn {
     /// Client-side connection.
@@ -33,12 +38,17 @@ pub enum TlsConn {
 
 impl TlsConn {
     /// Wrap an established (or still handshaking) client connection.
-    pub fn client(conn: ClientConnection, sock: TcpStream) -> Self {
+    pub fn client(mut conn: ClientConnection, sock: TcpStream) -> Self {
+        // Default rustls buffering is 64 KiB; a 4 MiB DATA part otherwise takes
+        // ~64 encrypt/write syscall rounds per frame. A larger limit lets each
+        // round absorb far more of a part and keeps LAN throughput high.
+        conn.set_buffer_limit(Some(TLS_BUFFER_LIMIT));
         TlsConn::Client(StreamOwned::new(conn, sock))
     }
 
     /// Wrap an established (or still handshaking) server connection.
-    pub fn server(conn: ServerConnection, sock: TcpStream) -> Self {
+    pub fn server(mut conn: ServerConnection, sock: TcpStream) -> Self {
+        conn.set_buffer_limit(Some(TLS_BUFFER_LIMIT));
         TlsConn::Server(StreamOwned::new(conn, sock))
     }
 

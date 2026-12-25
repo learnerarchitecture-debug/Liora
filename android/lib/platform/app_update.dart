@@ -14,8 +14,8 @@ const String _latestReleaseApiUrl =
 
 /// Must match `version:` in pubspec.yaml (kept as a fallback for the rare case
 /// where the platform channel is unavailable, e.g. in widget previews).
-const String lioraFallbackVersionName = '0.1.0';
-const int lioraFallbackVersionCode = 1;
+const String lioraFallbackVersionName = '0.1.2';
+const int lioraFallbackVersionCode = 3;
 
 const MethodChannel _platformChannel = MethodChannel('app.liora/platform');
 
@@ -552,6 +552,8 @@ Future<ApkInstallOutcome> launchApkInstaller(String path) async {
         return ApkInstallOutcome.started;
       case 'permission_required':
         return ApkInstallOutcome.permissionRequired;
+      case 'signature_mismatch':
+        return ApkInstallOutcome.signatureMismatch;
       default:
         return ApkInstallOutcome.failed;
     }
@@ -560,4 +562,4 @@ Future<ApkInstallOutcome> launchApkInstaller(String path) async {
   }
 }
 
-enum ApkInstallOutcome { started, permissionRequired, failed }
+enum ApkInstallOutcome { started, permissionRequired, signatureMismatch, failed }

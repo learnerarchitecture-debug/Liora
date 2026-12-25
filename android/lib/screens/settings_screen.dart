@@ -206,6 +206,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _installerOpened = false;
         _updateMessage =
             'Android needs permission to install updates from Liora. Enable "Allow from this source", then come back and tap Install update.';
+      } else if (outcome == ApkInstallOutcome.signatureMismatch) {
+        _installerOpened = false;
+        _updateMessage =
+            'This update is signed with a different key than the installed Liora app, so Android would reject it. Uninstall the old Liora once (your files stay in Downloads), then come back and tap Install update.';
       } else {
         _installerOpened = false;
         _updateMessage = "Couldn't open the Android installer. Tap Install update to try again.";

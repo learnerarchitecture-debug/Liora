@@ -1,18 +1,19 @@
-name: Release (draft)
+name: Linux packages (tag)
 
-# Tag push `v*` builds the Windows installer + signed/release-ready Android APK,
-# generates the CycloneDX SBOM and SHA256SUMS, and creates a DRAFT GitHub
-# Release. A maintainer reviews the artifacts and publishes the draft manually
-# (doc 12: manual approval gate). Signing secrets live only in this workflow
-# and are never used by pull-request jobs.
+# Tag push `v*` builds the Linux desktop packages (AppImage, .deb, .rpm) and
+# uploads them as workflow artifacts. Windows and Android release artifacts are
+# built, signed and published locally by the maintainer: the release signing
+# keys stay offline and are never stored in GitHub Actions secrets. See
+# docs/RELEASING.md for the manual publish runbook.
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -50,6 +51,9 @@ jobs:
       - name: Package Linux artifacts (AppImage, .deb, .rpm)
         run: |
           v="${GITHUB_REF_NAME#v}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            v="$(sed -n 's/^version = "\(.*\)"/\1/p' desktop/Cargo.toml | head -n1)"
+          fi
           bash desktop/installer/linux/build-linux-packages.sh "$v" amd64 dist
       - uses: actions/upload-artifact@v4
         with:
@@ -59,172 +63,3 @@ jobs:
             dist/liora_*.deb
             dist/liora-*.rpm
           if-no-files-found: error
-
-  release:
-    name: Build, sign and draft release
-    needs: linux-package
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      ANDROID_NDK_VERSION: '30.0.16248370'
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      LIORA_WINDOWS_CERT_PFX_BASE64: ${{ secrets.LIORA_WINDOWS_CERT_PFX_BASE64 }}
-      LIORA_WINDOWS_PFX_PASSWORD: ${{ secrets.LIORA_WINDOWS_PFX_PASSWORD }}
-      LIORA_WINDOWS_CERT_THUMBPRINT: ${{ secrets.LIORA_WINDOWS_CERT_THUMBPRINT }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve version from tag
-        id: version
-        shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android, x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            core -> target
-            desktop -> target
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - uses: android-actions/setup-android@v3
-        with:
-          # v3 defaults to the deprecated `tools` package, which Google removed
-          # from the SDK repository ("Failed to find package 'tools'"). Request
-          # the exact toolchain through the action's own sdkmanager (correct PATH
-          # + license acceptance) instead of a separate bash step, which could
-          # not resolve `sdkmanager.bat` on PATH. AGP auto-downloads any other
-          # build-tools the project asks for.
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;${{ env.ANDROID_NDK_VERSION }}'
-
-      - name: Rewrite Gradle wrapper URL for CI (local file URL is dev-only)
-        shell: pwsh
-        run: |
-          $p = 'android/android/gradle/wrapper/gradle-wrapper.properties'
-          $c = Get-Content $p -Raw
-          $c = $c -replace 'distributionUrl=.*', 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip'
-          Set-Content -Path $p -Value $c -NoNewline
-
-      - name: Decode Android release keystore (if provided)
-        shell: pwsh
-        run: |
-          if ($env:ANDROID_KEYSTORE_BASE64) {
-            $path = Join-Path $env:RUNNER_TEMP 'liora-release.jks'
-            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
-            "LIORA_KEYSTORE_PATH=$path" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "LIORA_KEYSTORE_PASSWORD=$env:ANDROID_KEYSTORE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "LIORA_KEY_ALIAS=$env:ANDROID_KEY_ALIAS" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "LIORA_KEY_PASSWORD=$env:ANDROID_KEY_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
-            Write-Host 'Android release keystore decoded.'
-          } else {
-            Write-Warning 'ANDROID_KEYSTORE_BASE64 secret is not configured; the APK will fall back to the debug signing key (not a final release build).'
-          }
-
-      - name: Build Android native libraries (libliora_ffi.so)
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File android/tool/build_native.ps1
-
-      - name: Build Android release APK
-        working-directory: android
-        run: |
-          flutter pub get
-          flutter build apk --release
-
-      - name: Build desktop release exe
-        working-directory: desktop
-        run: cargo build --release --locked -p liora-desktop
-
-      - name: Stage release assets
-        shell: pwsh
-        run: |
-          $v = '${{ steps.version.outputs.version }}'
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item 'android/build/app/outputs/flutter-apk/app-release.apk' "dist/Liora-$v-universal.apk"
-          # Test suites gate the release too (fail fast before signing/publishing).
-          Push-Location core; cargo test --workspace; if ($LASTEXITCODE -ne 0) { exit 1 }; Pop-Location
-          Push-Location desktop; cargo test --release --locked -p liora-desktop; if ($LASTEXITCODE -ne 0) { exit 1 }; Pop-Location
-
-      - name: Authenticode-sign desktop exe (if certificate secrets configured)
-        shell: pwsh
-        run: |
-          $exe = 'desktop/target/release/liora-desktop.exe'
-          if ($env:LIORA_WINDOWS_CERT_PFX_BASE64) {
-            $pfx = Join-Path $env:RUNNER_TEMP 'liora-signing.pfx'
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:LIORA_WINDOWS_CERT_PFX_BASE64))
-            $env:LIORA_WINDOWS_PFX_PATH = $pfx
-            pwsh -NoProfile -File ci/sign-windows.ps1 -Files $exe
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } elseif ($env:LIORA_WINDOWS_CERT_THUMBPRINT) {
-            pwsh -NoProfile -File ci/sign-windows.ps1 -Files $exe
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            Write-Warning 'No Windows signing certificates configured; exe/installer will be unsigned (draft release only).'
-            "LIORA_WINDOWS_UNSIGNED=1" | Out-File -FilePath $env:GITHUB_ENV -Append
-          }
-
-      - name: Build Windows installer (Inno Setup)
-        shell: pwsh
-        run: |
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          & $iscc "/DMyAppVersion=${{ steps.version.outputs.version }}" 'desktop\installer\liora-setup.iss'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Authenticode-sign installer (if certificate secrets configured)
-        if: env.LIORA_WINDOWS_UNSIGNED != '1'
-        shell: pwsh
-        run: |
-          $installer = Get-ChildItem dist -Filter 'Liora-Setup-*.exe' | Select-Object -First 1
-          if (-not $installer) { Write-Error 'Installer not found in dist'; exit 1 }
-          pwsh -NoProfile -File ci/sign-windows.ps1 -Files $installer.FullName
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Download Linux release artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: liora-linux-x86_64
-          path: dist
-
-      - name: SBOM, checksums and release notes
-        shell: pwsh
-        run: |
-          $v = '${{ steps.version.outputs.version }}'
-          node ci/generate-sbom.mjs dist/liora-sbom.cdx.json $v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ci/checksums.mjs dist
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ci/release-notes.mjs $v dist/release-notes.md
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Create draft GitHub Release
-        shell: pwsh
-        run: |
-          $v = '${{ steps.version.outputs.version }}'
-          $assets = @(
-            (Get-ChildItem dist -Filter 'Liora-Setup-*.exe').FullName,
-            (Get-ChildItem dist -Filter 'Liora-*-universal.apk').FullName,
-            (Get-ChildItem dist -Filter 'Liora-*.AppImage').FullName,
-            (Get-ChildItem dist -Filter 'liora_*.deb').FullName,
-            (Get-ChildItem dist -Filter 'liora-*.rpm').FullName,
-            (Join-Path (Get-Location) 'dist/SHA256SUMS'),
-            (Join-Path (Get-Location) 'dist/liora-sbom.cdx.json')
-          )
-          gh release create "v$v" @assets --draft --title "Liora $v" --notes-file dist/release-notes.md
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host 'Draft release created. Review assets + signatures, then publish manually.'

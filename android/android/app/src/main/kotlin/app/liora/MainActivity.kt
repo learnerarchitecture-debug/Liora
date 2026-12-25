@@ -6,6 +6,7 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -30,8 +31,10 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hosts the Flutter UI and the `app.liora/media` MethodChannel used to publish
@@ -78,6 +81,33 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         acquireMulticastLock()
         collectSharedIntent(intent)
+        // The sender selection lives only in memory, so anything left in the
+        // outbox at process start is orphaned (possibly tens of GB after a
+        // large send). Sweep it once on the cache executor before any new
+        // picks/shared files are copied in, freeing the space automatically.
+        if (outboxSwept.compareAndSet(false, true)) {
+            cacheExecutor.execute { sweepOutbox() }
+        }
+    }
+
+    /** Delete every child of the private outbox directory (best effort). */
+    private fun sweepOutbox() {
+        try {
+            val outbox = File(applicationContext.cacheDir, "liora_outbox")
+            val children = outbox.listFiles() ?: return
+            for (child in children) deleteRecursively(child)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun deleteRecursively(target: File) {
+        try {
+            if (target.isDirectory) {
+                target.listFiles()?.forEach { deleteRecursively(it) }
+            }
+            target.delete()
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -226,6 +256,12 @@ class MainActivity : FlutterActivity() {
                         }
                     "takeSharedFiles" ->
                         dispatch(result, cacheExecutor, "SHARE_FAILED") { takeSharedFiles() }
+                    "deleteCachedPaths" ->
+                        if (payload == null) {
+                            result.error("INVALID_ARGS", "deleteCachedPaths expects a JSON string", null)
+                        } else {
+                            dispatch(result, cacheExecutor, "DELETE_FAILED") { deleteCachedPaths(payload) }
+                        }
                     else -> result.notImplemented()
                 }
             }
@@ -287,7 +323,7 @@ class MainActivity : FlutterActivity() {
     private fun getVersionInfo(): Map<String, Any> {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val versionName = info.versionName ?: "0.1.0"
+            val versionName = info.versionName ?: "0.1.2"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
             } else {
@@ -296,7 +332,70 @@ class MainActivity : FlutterActivity() {
             }
             mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
         } catch (_: Throwable) {
-            mapOf("versionName" to "0.1.0", "versionCode" to 1)
+            mapOf("versionName" to "0.1.2", "versionCode" to 3)
+        }
+    }
+
+    /** SHA-256 hex digest of a signing certificate's DER bytes. */
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) sb.append(String.format("%02x", b))
+        return sb.toString()
+    }
+
+    /**
+     * Certificate SHA-256 digests that signed a [PackageInfo].
+     * For the installed package [includeHistory] uses the signing certificate
+     * history (current + rotated ancestors); for an APK archive we require the
+     * certificate(s) that actually signed the file.
+     */
+    private fun signerDigests(info: PackageInfo, includeHistory: Boolean): Set<String> {
+        val out = HashSet<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signing = info.signingInfo ?: return out
+            val certs: Array<android.content.pm.Signature> = if (includeHistory && !signing.hasMultipleSigners()) {
+                signing.signingCertificateHistory
+            } else {
+                signing.apkContentsSigners
+            }
+            if (certs != null) {
+                for (cert in certs) out.add(sha256Hex(cert.toByteArray()))
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val sigs = info.signatures
+            if (sigs != null) {
+                for (sig in sigs) out.add(sha256Hex(sig.toByteArray()))
+            }
+        }
+        return out
+    }
+
+    /**
+     * Fail-closed signature compatibility check before handing an APK to the
+     * package installer: Android refuses signature-mismatch updates only after
+     * the installer opens, with a generic failure. Comparing the archive's
+     * signer cert(s) with the installed app's certificate history lets us
+     * explain the one-time uninstall up front.
+     */
+    private fun apkSignatureCompatible(file: File): Boolean {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val installedInfo = packageManager.getPackageInfo(packageName, flags)
+            @Suppress("DEPRECATION")
+            val archiveInfo = packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+                ?: return false
+            val installed = signerDigests(installedInfo, includeHistory = true)
+            val archive = signerDigests(archiveInfo, includeHistory = false)
+            installed.isNotEmpty() && archive.isNotEmpty() && archive.all { it in installed }
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -328,6 +427,9 @@ class MainActivity : FlutterActivity() {
             val file = File(path).canonicalFile
             if (!file.isFile || !file.path.startsWith(updatesDir.path + File.separator)) {
                 return "error: update file is missing"
+            }
+            if (!apkSignatureCompatible(file)) {
+                return "signature_mismatch"
             }
             if (!packageManager.canRequestPackageInstalls()) {
                 val intent = Intent(
@@ -427,9 +529,9 @@ class MainActivity : FlutterActivity() {
                 if (requested.isNotEmpty()) failed.put(requested)
                 continue
             }
+            val safeName = sanitizeFileName(requested).ifEmpty { "file_$i" }
+            val target = uniqueFile(outDir, safeName)
             try {
-                val safeName = sanitizeFileName(requested).ifEmpty { "file_$i" }
-                val target = uniqueFile(outDir, safeName)
                 val input: InputStream = if (uriStr.startsWith("content://") || uriStr.startsWith("file://")) {
                     resolver.openInputStream(Uri.parse(uriStr))
                         ?: throw IllegalStateException("Cannot open $uriStr")
@@ -446,6 +548,8 @@ class MainActivity : FlutterActivity() {
                         .put("size", target.length())
                 )
             } catch (t: Throwable) {
+                // Do not leave a truncated copy behind in the outbox.
+                deleteRecursively(target)
                 failed.put(requested.ifEmpty { uriStr })
             }
         }
@@ -496,23 +600,27 @@ class MainActivity : FlutterActivity() {
         }
         val resolver = applicationContext.contentResolver
         val outRoot = File(applicationContext.cacheDir, "liora_outbox").apply { mkdirs() }
+        var target: File? = null
         try {
             val treeUri = Uri.parse(uriStr)
             val rootName = sanitizeFileName(requested.ifEmpty { treeDisplayName(resolver, treeUri) })
                 .ifEmpty { "folder" }
-            val target = uniqueDir(outRoot, rootName)
-            if (!target.mkdirs()) throw IllegalStateException("Cannot create $target")
+            val dir = uniqueDir(outRoot, rootName)
+            if (!dir.mkdirs()) throw IllegalStateException("Cannot create $dir")
+            target = dir
             val docId = DocumentsContract.getTreeDocumentId(treeUri)
             val stats = longArrayOf(0L, 0L) // entries, bytes
-            copyTree(resolver, treeUri, docId, target, 0, stats)
+            copyTree(resolver, treeUri, docId, dir, 0, stats)
             files.put(
                 JSONObject()
-                    .put("path", target.absolutePath)
-                    .put("name", target.name)
+                    .put("path", dir.absolutePath)
+                    .put("name", dir.name)
                     .put("size", stats[1])
                     .put("dir", true)
             )
         } catch (t: Throwable) {
+            // Remove a partial folder copy so it cannot leak cache space.
+            target?.let { deleteRecursively(it) }
             failed.put(requested.ifEmpty { uriStr })
         }
         return JSONObject().put("files", files).put("failed", failed).toString()
@@ -557,17 +665,46 @@ class MainActivity : FlutterActivity() {
                 continue
             }
             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+            val safeName = sanitizeFileName(name).ifEmpty { "file_${stats[0]}" }
+            val out = uniqueFile(targetDir, safeName)
             try {
                 val input = resolver.openInputStream(docUri) ?: continue
-                val safeName = sanitizeFileName(name).ifEmpty { "file_${stats[0]}" }
-                val out = uniqueFile(targetDir, safeName)
                 input.use { ins ->
                     FileOutputStream(out).use { outs -> copyStream(ins, outs) }
                 }
                 stats[1] += out.length()
             } catch (_: Throwable) {
-                // Skip a single unreadable file; the rest of the folder still copies.
+                // Skip a single unreadable file; remove any partial copy.
+                deleteRecursively(out)
             }
+        }
+    }
+
+    /**
+     * Best-effort deletion of outbox copies the sender removed from the
+     * selection. Only paths that resolve inside `cacheDir/liora_outbox` are
+     * deleted; anything else is ignored (fail-closed).
+     */
+    private fun deleteCachedPaths(payload: String): String {
+        try {
+            val outbox = File(applicationContext.cacheDir, "liora_outbox").canonicalFile
+            val prefix = outbox.path + File.separator
+            val paths = JSONArray(payload)
+            var deleted = 0
+            for (i in 0 until paths.length()) {
+                val raw = paths.optString(i, "").trim()
+                if (raw.isEmpty()) continue
+                try {
+                    val target = File(raw).canonicalFile
+                    if (!target.path.startsWith(prefix)) continue
+                    deleteRecursively(target)
+                    deleted++
+                } catch (_: Throwable) {
+                }
+            }
+            return JSONObject().put("deleted", deleted).toString()
+        } catch (_: Throwable) {
+            return JSONObject().put("deleted", 0).toString()
         }
     }
 
@@ -827,5 +964,6 @@ class MainActivity : FlutterActivity() {
         private const val MEDIA_CHANNEL = "app.liora/media"
         private const val PLATFORM_CHANNEL = "app.liora/platform"
         private const val MAX_FOLDER_ENTRIES = 50_000L
+        private val outboxSwept = AtomicBoolean(false)
     }
 }

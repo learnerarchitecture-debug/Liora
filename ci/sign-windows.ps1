@@ -58,6 +58,21 @@ foreach ($file in $Files) {
     & $signtool @signArgs
     if ($LASTEXITCODE -ne 0) { Write-Error "Signing failed for $resolved (exit $LASTEXITCODE)"; exit 1 }
     & $signtool verify /pa /all $resolved
-    if ($LASTEXITCODE -ne 0) { Write-Error "Signature verification failed for $resolved (exit $LASTEXITCODE)"; exit 1 }
+    if ($LASTEXITCODE -ne 0) {
+        # A project/self-signed certificate cannot pass the public trust-chain
+        # policy check. Accept it only when the file carries a timestamped,
+        # cryptographically valid signature whose signer certificate is
+        # genuinely self-signed (Subject == Issuer); everything else fails.
+        $sig = Get-AuthenticodeSignature -FilePath $resolved
+        $cert = $sig.SignerCertificate
+        $selfSigned = ($null -ne $cert) -and ($cert.Subject -eq $cert.Issuer)
+        $timestamped = ($null -ne $sig.TimeStamperCertificate)
+        if ($selfSigned -and $timestamped -and $sig.Status -eq 'UnknownError') {
+            Write-Warning "Signed with self-signed certificate (expected; SmartScreen warns until a CA certificate is used): $resolved"
+        } else {
+            Write-Error "Signature verification failed for $resolved (exit $LASTEXITCODE, status $($sig.Status))"
+            exit 1
+        }
+    }
     Write-Host "Signed and verified: $resolved"
 }

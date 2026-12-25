@@ -243,23 +243,39 @@ pub fn read_data_frame(r: &mut impl Read) -> Result<DataFrame, ProtoError> {
     }
 }
 
-/// Encode a DATA frame: length prefix + type 0x01 + 56-byte header + payload.
-///
-/// The caller supplies the payload slice; `payload_len` is taken from it, so the
-/// header and the length prefix can never disagree (doc 06 §4.2).
-pub fn encode_data_frame(header: &DataHeader, payload: &[u8]) -> Result<Vec<u8>, ProtoError> {
+/// Frame length plus type byte plus fixed 56-byte DATA header: the bytes that
+/// precede the payload on the wire.
+pub const DATA_PREFIX_LEN: usize = 4 + 1 + DATA_HEADER_LEN as usize;
+
+/// Build the 61-byte wire prefix of a DATA frame (length, type, header)
+/// without copying the payload. Callers write this prefix and then the payload
+/// slice, so the 4 MiB part is never duplicated in userspace.
+pub fn data_frame_prefix(
+    header: &DataHeader,
+    payload: &[u8],
+) -> Result<[u8; DATA_PREFIX_LEN], ProtoError> {
     let payload_len = payload.len() as u32;
     if payload.len() > PART_SIZE as usize {
         return Err(ProtoError::InvalidDataFrameLen(
-            1 + 56 + payload.len() as u32,
+            1 + DATA_HEADER_LEN as u32 + payload.len() as u32,
         ));
     }
     let hdr = header.encode(payload_len);
     let frame_len = 1 + DATA_HEADER_LEN as u32 + payload_len;
-    let mut out = Vec::with_capacity(4 + frame_len as usize);
-    out.extend_from_slice(&frame_len.to_be_bytes());
-    out.push(DATA_FRAME_TYPE);
-    out.extend_from_slice(&hdr);
+    let mut out = [0u8; DATA_PREFIX_LEN];
+    out[0..4].copy_from_slice(&frame_len.to_be_bytes());
+    out[4] = DATA_FRAME_TYPE;
+    out[5..DATA_PREFIX_LEN].copy_from_slice(&hdr);
+    Ok(out)
+}
+
+/// Encode a DATA frame into one contiguous buffer (prefix + 56-byte header +
+/// payload). Convenience for tests and non-hot paths; transfer workers stream
+/// the prefix and payload separately.
+pub fn encode_data_frame(header: &DataHeader, payload: &[u8]) -> Result<Vec<u8>, ProtoError> {
+    let prefix = data_frame_prefix(header, payload)?;
+    let mut out = Vec::with_capacity(DATA_PREFIX_LEN + payload.len());
+    out.extend_from_slice(&prefix);
     out.extend_from_slice(payload);
     Ok(out)
 }
@@ -423,6 +439,28 @@ mod tests {
         assert!(matches!(
             read_data_frame(&mut r),
             Err(ProtoError::InvalidDataFrameLen(n)) if n == too_big
+        ));
+    }
+
+    #[test]
+    fn data_frame_prefix_matches_encoded_frame() {
+        let header = DataHeader {
+            file_index: 3,
+            part_index: 7,
+            payload_len: 11,
+            part_hash: [0x5a; 32],
+        };
+        let payload = vec![1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        let prefix = data_frame_prefix(&header, &payload).expect("prefix");
+        let frame = encode_data_frame(&header, &payload).expect("frame");
+        assert_eq!(frame.len(), DATA_PREFIX_LEN + payload.len());
+        assert_eq!(&frame[..DATA_PREFIX_LEN], &prefix);
+        assert_eq!(&frame[DATA_PREFIX_LEN..], &payload[..]);
+        // Oversized payloads are rejected before any allocation.
+        let huge = vec![0u8; PART_SIZE as usize + 1];
+        assert!(matches!(
+            data_frame_prefix(&header, &huge),
+            Err(ProtoError::InvalidDataFrameLen(_))
         ));
     }
 

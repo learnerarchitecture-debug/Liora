@@ -77,6 +77,23 @@ class FileCache {
     return parsed.isEmpty ? null : parsed.first;
   }
 
+  /// Delete outbox copies from the app cache once the user removes them from
+  /// the outgoing selection (best effort; the native side only deletes paths
+  /// inside its own `liora_outbox` directory).
+  static Future<void> deletePaths(List<String> paths) async {
+    if (paths.isEmpty) return;
+    try {
+      await _channel.invokeMethod<String>(
+        'deleteCachedPaths',
+        jsonEncode(paths),
+      );
+    } on PlatformException {
+      // Space cleanup is best effort.
+    } on MissingPluginException {
+      // Not running on Android (tests, preview).
+    }
+  }
+
   static List<CachedFile> _parseCached(String? raw) {
     if (raw == null || raw.isEmpty) return const <CachedFile>[];
     final decoded = jsonDecode(raw);

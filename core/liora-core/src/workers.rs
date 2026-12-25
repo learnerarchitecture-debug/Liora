@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use liora_crypto::tls;
 use liora_crypto::{ALPN_CTRL, ALPN_DATA, EXPORTER_CONTEXT_RESUME_PREFIX, EXPORTER_LABEL_BIND};
@@ -466,23 +466,67 @@ pub(crate) fn connect_control_resume(
     Err(last)
 }
 
-fn read_source_part(path: &Path, size: u64, part_index: u64) -> Result<Vec<u8>, String> {
+/// Cached open handle for one outgoing source file.
+struct SourceHandle {
+    file: File,
+    modified: Option<SystemTime>,
+}
+
+/// Read one part into `buf` (resized/zero-filled only while growing) using a
+/// per-worker handle cache. For a 30 GB file this turns ~7,680 open+stat
+/// syscalls and 4 MiB allocations into one open and one buffer per stream.
+fn read_source_part_into(
+    path: &Path,
+    size: u64,
+    part_index: u64,
+    handles: &mut HashMap<PathBuf, SourceHandle>,
+    buf: &mut Vec<u8>,
+) -> Result<(), String> {
     let part_count = size.div_ceil(u64::from(PART_SIZE));
     let expect = expected_part_len(size, part_count, part_index) as usize;
-    let meta = std::fs::metadata(path).map_err(|e| format!("stat source: {e}"))?;
-    if meta.len() != size {
-        return Err("source file changed".into());
-    }
-    let mut f = File::open(path).map_err(|e| format!("open source: {e}"))?;
     let offset = part_index
         .checked_mul(u64::from(PART_SIZE))
         .ok_or_else(|| "part offset overflow".to_string())?;
-    f.seek(SeekFrom::Start(offset))
+    if !handles.contains_key(path) {
+        // Bound the number of cached descriptors for trees with many small files.
+        if handles.len() >= 32 {
+            handles.clear();
+        }
+        let file = File::open(path).map_err(|e| format!("open source: {e}"))?;
+        let meta = file.metadata().map_err(|e| format!("stat source: {e}"))?;
+        if meta.len() != size {
+            return Err("source file changed".into());
+        }
+        handles.insert(
+            path.to_path_buf(),
+            SourceHandle {
+                file,
+                modified: meta.modified().ok(),
+            },
+        );
+    }
+    let entry = handles.get_mut(path).expect("handle inserted above");
+    // A cheap fstat on the already-open descriptor detects truncation or
+    // replacement during transfer without reopening the path per part.
+    let meta = entry
+        .file
+        .metadata()
+        .map_err(|e| format!("stat source: {e}"))?;
+    if meta.len() != size || meta.modified().ok() != entry.modified {
+        return Err("source file changed".into());
+    }
+    if buf.len() < expect {
+        buf.resize(expect, 0);
+    }
+    entry
+        .file
+        .seek(SeekFrom::Start(offset))
         .map_err(|e| format!("seek source: {e}"))?;
-    let mut buf = vec![0u8; expect];
-    f.read_exact(&mut buf)
+    entry
+        .file
+        .read_exact(&mut buf[..expect])
         .map_err(|e| format!("read source: {e}"))?;
-    Ok(buf)
+    Ok(())
 }
 
 /// Sender data-stream worker: authenticates one ticket and dispatches parts.
@@ -574,59 +618,92 @@ pub(crate) fn sender_worker(
         ctx.fail_gen(generation, 2004);
         return;
     }
-    // Pipeline depth granted by the receiver in DataAuthOk (doc 06 §7.4).
-    // Dispatch up to this many parts before waiting for their PartAcks so the
-    // data connection stays saturated (torrent-style chunk parallelism) instead
-    // of keeping a single 4 MiB part in flight per stream.
+    // Pipeline depth granted by the receiver in DataAuthOk. Keep up to
+    // `pipeline_depth` parts in flight and refill a slot as soon as any
+    // PartAck arrives (sliding window) instead of waiting for a whole batch to
+    // drain, so the stream never pauses at batch boundaries.
     let pipeline_depth = ok.initial_credits.max(1) as usize;
     secret.zeroize();
-    wdbg!(
-        "sender worker stream={stream_id} DataAuth ok, dispatching (pipeline depth {pipeline_depth})"
-    );
+    wdbg!("sender worker stream={stream_id} DataAuth ok, pipeline depth {pipeline_depth}");
 
-    // Nacked jobs awaiting a re-send, drained first by the next dispatch batch.
+    // Reused per-stream state:
+    // - `payload` holds one part at a time (one allocation per stream).
+    // - `handles` caches open source descriptors (one open per file, not per part).
+    // - `in_flight` is the sliding window of dispatched parts.
+    let mut payload: Vec<u8> = Vec::new();
+    let mut handles: HashMap<PathBuf, SourceHandle> = HashMap::new();
+    let mut in_flight: Vec<usize> = Vec::with_capacity(pipeline_depth);
     let mut retry_queue: Vec<usize> = Vec::new();
+    let mut done_picking;
+
     loop {
-        // --- Dispatch phase: send up to `pipeline_depth` parts. ------------
-        // Each picked part keeps the existing per-job accounting (`next_job`
-        // cursor, `unacked`, `acked`, `ack_status`), so resume/retry/verify are
-        // unchanged; only the number of parts in flight per stream grows.
-        let mut sent: Vec<usize> = Vec::new();
-        while sent.len() < pipeline_depth {
-            // Pick one job, waiting while paused or cancelled. `usize::MAX`
-            // means "no work left" (handled after the batch, not an exit).
-            let job_idx = {
-                let mut st = ctx.shared.lock().unwrap();
-                loop {
-                    if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
-                        return;
-                    }
-                    if st.paused || st.pause_requested {
-                        st = ctx.cond.wait(st).unwrap();
-                        continue;
-                    }
-                    if let Some(j) = retry_queue.pop() {
-                        if !st.acked[j] {
-                            st.unacked += 1;
-                            break j;
+        // Reap every ack that has arrived for this stream's in-flight window.
+        {
+            let mut st = ctx.shared.lock().unwrap();
+            if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
+                return;
+            }
+            let mut i = 0;
+            while i < in_flight.len() {
+                let idx = in_flight[i];
+                if let Some(status) = st.ack_status[idx].take() {
+                    in_flight.swap_remove(i);
+                    if status == 2 {
+                        st.attempts[idx] = st.attempts[idx].saturating_add(1);
+                        if st.attempts[idx] >= 3 {
+                            if st.fail_reason.is_none() {
+                                st.fail_reason = Some(2005);
+                            }
+                            st.cancelled = true;
+                            ctx.cond.notify_all();
+                            return;
                         }
-                        continue;
+                        retry_queue.push(idx);
                     }
-                    while st.next_job < st.jobs.len() && st.acked[st.next_job] {
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
+        // Dispatch phase: fill free window slots.
+        done_picking = false;
+        while in_flight.len() < pipeline_depth {
+            let picked: Option<Option<usize>> = {
+                let mut st = ctx.shared.lock().unwrap();
+                if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
+                    return;
+                }
+                if st.paused || st.pause_requested {
+                    None
+                } else {
+                    loop {
+                        if let Some(j) = retry_queue.pop() {
+                            if !st.acked[j] {
+                                st.unacked += 1;
+                                break Some(Some(j));
+                            }
+                            continue;
+                        }
+                        while st.next_job < st.jobs.len() && st.acked[st.next_job] {
+                            st.next_job += 1;
+                        }
+                        if st.next_job >= st.jobs.len() {
+                            done_picking = true;
+                            break Some(None);
+                        }
+                        let idx = st.next_job;
                         st.next_job += 1;
+                        st.unacked += 1;
+                        break Some(Some(idx));
                     }
-                    if st.next_job >= st.jobs.len() {
-                        break usize::MAX;
-                    }
-                    let idx = st.next_job;
-                    st.next_job += 1;
-                    st.unacked += 1;
-                    break idx;
                 }
             };
-            if job_idx == usize::MAX {
-                break;
-            }
+            let job_idx = match picked {
+                None => break,       // paused
+                Some(None) => break, // no work left to dispatch
+                Some(Some(idx)) => idx,
+            };
             let (file_ord, entry_index, part_index, part_count) = {
                 let st = ctx.shared.lock().unwrap();
                 let j = &st.jobs[job_idx];
@@ -638,28 +715,31 @@ pub(crate) fn sender_worker(
                 )
             };
             let sf = &ctx.manifest.files[file_ord];
-            let payload = match read_source_part(&sf.absolute_path, sf.size, part_index) {
-                Ok(p) => p,
-                Err(_) => {
-                    {
-                        let mut st = ctx.shared.lock().unwrap();
+            let size = sf.size;
+            if read_source_part_into(
+                &sf.absolute_path,
+                size,
+                part_index,
+                &mut handles,
+                &mut payload,
+            )
+            .is_err()
+            {
+                {
+                    let mut st = ctx.shared.lock().unwrap();
+                    if st.generation == generation {
                         st.unacked = st.unacked.saturating_sub(1);
                     }
-                    ctx.fail_gen(generation, 2007);
-                    return;
                 }
-            };
-            if payload.len() as u64 != expected_part_len(sf.size, part_count, part_index) {
-                let mut st = ctx.shared.lock().unwrap();
-                st.unacked = st.unacked.saturating_sub(1);
-                drop(st);
                 ctx.fail_gen(generation, 2007);
                 return;
             }
-            let hash = liora_transfer::hash_part(&payload);
+            let expect = expected_part_len(size, part_count, part_index) as usize;
+            let part = &payload[..expect];
+            let hash = liora_transfer::hash_part(part);
             {
                 let mut st = ctx.shared.lock().unwrap();
-                if st.cancelled || st.generation != generation {
+                if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
                     return;
                 }
                 st.files[file_ord].part_hashes[part_index as usize] = Some(hash);
@@ -667,81 +747,68 @@ pub(crate) fn sender_worker(
             let header = DataHeader {
                 file_index: entry_index,
                 part_index,
-                payload_len: payload.len() as u32,
+                payload_len: part.len() as u32,
                 part_hash: hash,
             };
-            let frame = match framing::encode_data_frame(&header, &payload) {
-                Ok(f) => f,
+            let prefix = match framing::data_frame_prefix(&header, part) {
+                Ok(p) => p,
                 Err(_) => {
                     let mut st = ctx.shared.lock().unwrap();
-                    st.unacked = st.unacked.saturating_sub(1);
+                    if st.generation == generation {
+                        st.unacked = st.unacked.saturating_sub(1);
+                    }
                     drop(st);
                     ctx.fail_gen(generation, 2014);
                     return;
                 }
             };
-            if conn.write_all(&frame).and_then(|_| conn.flush()).is_err() {
+            // Zero-copy framing: 61-byte prefix + payload straight into TLS,
+            // then one flush for the whole part (no 4 MiB frame copy).
+            if conn
+                .write_all(&prefix)
+                .and_then(|_| conn.write_all(part))
+                .and_then(|_| conn.flush())
+                .is_err()
+            {
                 wdbg!(
                     "sender worker stream={stream_id} DATA write failed file={entry_index} part={part_index}"
                 );
-                let mut st = ctx.shared.lock().unwrap();
-                st.unacked = st.unacked.saturating_sub(1);
-                drop(st);
+                {
+                    let mut st = ctx.shared.lock().unwrap();
+                    if st.generation == generation {
+                        st.unacked = st.unacked.saturating_sub(1);
+                    }
+                }
                 ctx.fail_gen(generation, 2014);
                 return;
             }
             wdbg!(
                 "sender worker stream={stream_id} DATA sent file={entry_index} part={part_index} len={}",
-                payload.len()
+                part.len()
             );
-            sent.push(job_idx);
+            in_flight.push(job_idx);
         }
 
-        // Nothing dispatched and nothing in flight: this stream is done.
-        if sent.is_empty() {
+        if done_picking && in_flight.is_empty() {
             return;
         }
 
-        // --- Reap phase: collect the PartAcks (routed through the control
-        // session thread) for the parts just sent, in FIFO order. ----------
-        for job_idx in sent {
-            let status = {
-                let mut st = ctx.shared.lock().unwrap();
-                loop {
-                    if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
-                        return;
-                    }
-                    if let Some(s) = st.ack_status[job_idx].take() {
-                        break s;
-                    }
-                    let (g, _) = ctx
-                        .cond
-                        .wait_timeout(st, Duration::from_millis(200))
-                        .unwrap();
-                    st = g;
-                }
-            };
-            if status == 2 {
-                let mut st = ctx.shared.lock().unwrap();
-                if st.generation != generation {
-                    return;
-                }
-                st.attempts[job_idx] = st.attempts[job_idx].saturating_add(1);
-                if st.attempts[job_idx] >= 3 {
-                    if st.fail_reason.is_none() {
-                        st.fail_reason = Some(2005);
-                    }
-                    st.cancelled = true;
-                    ctx.cond.notify_all();
-                    return;
-                }
-                drop(st);
-                retry_queue.push(job_idx);
+        // Wait for an ack or a state change (short timeout for resilience).
+        {
+            let st = ctx.shared.lock().unwrap();
+            if st.generation != generation || st.cancelled || st.fail_reason.is_some() {
+                return;
+            }
+            let any_ack = in_flight.iter().any(|&idx| st.ack_status[idx].is_some());
+            if !any_ack {
+                let _ = ctx
+                    .cond
+                    .wait_timeout(st, Duration::from_millis(200))
+                    .unwrap();
             }
         }
     }
 }
-
 fn frame_read(conn: &mut TlsConn) -> Option<DataFrame> {
     match framing::read_data_frame(conn) {
         Ok(f) => Some(f),
@@ -1123,6 +1190,9 @@ fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>, worker_epoc
     );
 
     let stream_id = auth.stream_id;
+    // One reusable receive buffer per data stream (4 MiB max): avoids a
+    // zero-filled 4 MiB allocation for every part across a huge transfer.
+    let mut payload_buf: Vec<u8> = Vec::new();
     loop {
         if ctx.cancelled.load(Ordering::SeqCst)
             || ctx.reconnecting.load(Ordering::SeqCst)
@@ -1137,12 +1207,17 @@ fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>, worker_epoc
         match frame {
             DataFrame::Data { header } => {
                 let payload_len = header.payload_len as usize;
-                if payload_len > PART_SIZE as usize {
+                if payload_len == 0 || payload_len > PART_SIZE as usize {
                     break;
                 }
-                let mut payload = vec![0u8; payload_len];
-                if read_exact_retry(&mut conn, &mut payload).is_err() {
-                    break;
+                if payload_buf.len() < payload_len {
+                    payload_buf.resize(payload_len, 0);
+                }
+                {
+                    let payload = &mut payload_buf[..payload_len];
+                    if read_exact_retry(&mut conn, payload).is_err() {
+                        break;
+                    }
                 }
                 if ctx.paused.load(Ordering::SeqCst) {
                     ctx.report_fatal(Fatal {
@@ -1153,6 +1228,7 @@ fn receiver_data_worker(mut conn: TlsConn, ctx: Arc<ReceiverShared>, worker_epoc
                     });
                     break;
                 }
+                let payload = &payload_buf[..payload_len];
                 if !process_data_frame(&ctx, stream_id, header, payload, worker_epoch) {
                     break;
                 }
@@ -1192,12 +1268,42 @@ fn read_exact_retry(conn: &mut TlsConn, buf: &mut [u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Write `data` at an absolute file offset without relying on the shared file
+/// cursor, so concurrent streams can write different parts of the same pending
+/// file without holding a lock across the I/O.
+#[cfg(unix)]
+fn write_part_at(file: &File, offset: u64, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.write_all_at(data, offset)
+}
+
+#[cfg(windows)]
+fn write_part_at(file: &File, offset: u64, data: &[u8]) -> std::io::Result<()> {
+    use std::io;
+    use std::os::windows::fs::FileExt;
+    let mut written = 0usize;
+    while written < data.len() {
+        match file.seek_write(&data[written..], offset + written as u64) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "seek_write returned zero",
+                ));
+            }
+            Ok(n) => written += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Validate and process one DATA frame; returns false to close the stream.
 fn process_data_frame(
     ctx: &ReceiverShared,
     stream_id: u32,
     header: DataHeader,
-    payload: Vec<u8>,
+    payload: &[u8],
     worker_epoch: u32,
 ) -> bool {
     if ctx.epoch.load(Ordering::SeqCst) != worker_epoch || ctx.reconnecting.load(Ordering::SeqCst) {
@@ -1227,7 +1333,7 @@ fn process_data_frame(
         send_part_ack(ctx, stream_id, header.file_index, header.part_index, false);
         return true;
     }
-    let hash = liora_transfer::hash_part(&payload);
+    let hash = liora_transfer::hash_part(payload);
     if hash != header.part_hash {
         send_part_ack(ctx, stream_id, header.file_index, header.part_index, false);
         return true;
@@ -1273,8 +1379,12 @@ fn process_data_frame(
         return true;
     }
 
-    // Write the part at its positional offset.
-    {
+    // Write the part at its positional offset. The file lock is only held to
+    // lazily open the handle and clone it; the 4 MiB write itself uses
+    // positional I/O without the lock so streams sharing a large file write
+    // concurrently instead of serializing behind one mutex.
+    let offset = header.part_index.saturating_mul(u64::from(PART_SIZE));
+    let handle = {
         let mut fh_guard = file.file.lock().unwrap();
         if fh_guard.is_none() {
             match OpenOptions::new()
@@ -1296,20 +1406,27 @@ fn process_data_frame(
                 }
             }
         }
-        let f = fh_guard.as_mut().unwrap();
-        let offset = header.part_index.saturating_mul(u64::from(PART_SIZE));
-        let write_res = f
-            .seek(SeekFrom::Start(offset))
-            .and_then(|_| f.write_all(&payload));
-        if write_res.is_err() {
-            ctx.report_fatal(Fatal {
-                code: 2006,
-                goaway: false,
-                file_index: Some(entry.index),
-                status: Some(3),
-            });
-            return false;
+        match fh_guard.as_ref().unwrap().try_clone() {
+            Ok(h) => h,
+            Err(_) => {
+                ctx.report_fatal(Fatal {
+                    code: 2006,
+                    goaway: false,
+                    file_index: Some(entry.index),
+                    status: Some(3),
+                });
+                return false;
+            }
         }
+    };
+    if write_part_at(&handle, offset, payload).is_err() {
+        ctx.report_fatal(Fatal {
+            code: 2006,
+            goaway: false,
+            file_index: Some(entry.index),
+            status: Some(3),
+        });
+        return false;
     }
     let first_verify = {
         let mut parts = file.parts.lock().unwrap();

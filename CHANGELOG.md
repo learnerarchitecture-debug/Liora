@@ -2,6 +2,63 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [0.1.2] - 2026-12-25
+
+Update-flow polish, large-transfer speed work, and release/CI housekeeping.
+
+### Added
+
+- **Android signature-mismatch pre-check**: before opening the package
+  installer, Liora compares the downloaded APK's signing certificate with the
+  installed app. If the update was signed with a different key (for example an
+  old debug-signed build), Settings -> Updates explains that the old app must be
+  uninstalled once instead of failing inside Android's installer.
+- **Outbox cleanup**: removing a pick from the send list (or clearing the
+  selection) deletes its cached copy from `cacheDir/liora_outbox`; partial
+  failed copies are removed immediately, and orphaned outbox files left by a
+  previous app process are swept on the next launch. This prevents tens of GB
+  of cached copies from leaking.
+- `docs/RELEASING.md`: maintainer runbook for offline signing, manual GitHub
+  Release publishing, and verification.
+- `launchApkInstaller` outcome `signatureMismatch` (Dart API).
+
+### Changed - large-transfer throughput (30 GB-class files)
+
+- Sender now uses a sliding-window credit pipeline (refills a slot as soon as
+  any `PartAck` arrives) instead of draining a batch barrier every
+  `initial_credits` parts.
+- Zero-copy DATA framing: the 61-byte prefix and the 4 MiB payload are written
+  straight to TLS instead of copying into a second 4 MiB frame buffer.
+- Per-stream reusable payload buffer and cached source file handles (one open
+  per file instead of one per 4 MiB part).
+- Larger rustls connection buffer (1 MiB) on data/control TLS connections.
+- Receiver reuses one receive buffer per stream and writes parts with
+  positional I/O (`write_all_at`/`seek_write`) outside the shared file lock, so
+  concurrent streams on the same file no longer serialize their 4 MiB writes.
+- Protocol version and wire format are unchanged (`liora/1`, compatible with
+  0.1.1 peers).
+
+### Fixed
+
+- Android `cacheFiles`/`cacheDirectory` no longer leave partial files/folders
+  in the outbox when a copy fails.
+- CI: tag workflow `.github/workflows/release.yml` is now Linux-packaging-only
+  and uploads its artifacts; Windows and Android artifacts are built, signed
+  and published locally by the maintainer because release signing keys never
+  leave the offline machine. `kotlin.incremental=false` avoids the Kotlin
+  incremental-cache failure seen on CI Android builds.
+- README release/update/status text refreshed to match published v0.1.x
+  releases and the self-signed Windows certificate disclosure.
+
+### Notes
+
+- Android versionName 0.1.2 / versionCode 3; desktop 0.1.2.
+- Windows installer/exe remain Authenticode-signed with the self-signed project
+  certificate (`CN=Liora (Ayush Gupta)`); SmartScreen still warns until a
+  CA-issued certificate is purchased.
+- Devices still on the debug-signed 0.1.0 must uninstall it once; 0.1.1 and
+  0.1.2 share the release key and update in place.
+
 ## [0.1.1] - 2026-12-24
 
 Signed release build — the first published with the project's own signing keys,

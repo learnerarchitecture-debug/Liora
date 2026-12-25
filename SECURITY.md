@@ -42,13 +42,17 @@ before publishing details.
   and its HTTPS asset redirects. Downloads are **fail-closed**: the release
   asset must publish a `sha256:` digest and the downloaded bytes must match it
   before anything is saved or launched.
-- **Signing**: Android release builds are signed with v2+v3 schemes when a
-  release keystore is configured (debug fallback warns loudly); Windows
-  exe/installer Authenticode signing is scripted in `ci/sign-windows.ps1`.
-  Verify downloaded artifacts against `SHA256SUMS` and the published
-  signatures/SBOM on each GitHub Release.
+- **Signing**: release APKs are signed with the project's Android release key
+  (APK Signature Scheme v2+v3); Windows exe/installer Authenticode signing is
+  done locally with `ci/sign-windows.ps1`. The current Windows certificate is
+  **self-signed** (not publicly trusted, so SmartScreen warns on first run; a
+  CA-issued certificate is still pending). Signing keys stay offline with the
+  maintainer and are never stored in CI or the repository. Verify downloaded
+  artifacts against `SHA256SUMS`, the release notes' certificate fingerprints,
+  and the SBOM on each GitHub Release.
 - **No secrets in the repo**: keystores, `key.properties`, PFX files and
-  passwords are git-ignored and supplied only via environment/CI secrets.
+  passwords are git-ignored and kept offline (`docs/RELEASING.md`). CI has no
+  signing secrets and produces only unsigned Linux packages.
 
 ## Scope
 
