@@ -61,9 +61,31 @@ impl UiPrefs {
         let _ = std::fs::create_dir_all(data_dir);
         let path = data_dir.join("ui_prefs.json");
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+            // Crash-safe: write a temp file, flush, then atomically rename over
+            // the real one so a power cut can never leave a truncated prefs file.
+            let _ = atomic_write_bytes(&path, json.as_bytes());
         }
     }
+}
+
+/// Write `bytes` to `path` via a temporary file + atomic rename (crash-safe).
+/// Best effort; UI preferences are not critical enough to surface errors.
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{:?}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        let _ = f.sync_all();
+    }
+    std::fs::rename(&tmp, path)
 }
 
 /// Apply or remove the per-user launch-at-login entry.

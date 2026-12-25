@@ -573,6 +573,35 @@ pub fn manifest_ui(app: &mut LioraApp, ui: &mut Ui) {
                 }
             });
 
+            // ---- Disk-space preflight -----------------------------------
+            if manifest.insufficient_space {
+                ui.add_space(12.0);
+                let body = match manifest.free_bytes {
+                    Some(free) => format!(
+                        "This transfer needs {} but only {} is free where the files will be saved. Free up space or choose a different destination folder before accepting.",
+                        ui::format_bytes(manifest.total_bytes),
+                        ui::format_bytes(free)
+                    ),
+                    None => format!(
+                        "This transfer needs {} — more than the destination can hold. Free up space or choose a different destination folder before accepting.",
+                        ui::format_bytes(manifest.total_bytes)
+                    ),
+                };
+                ui::banner(
+                    ui,
+                    ui::BannerKind::Danger,
+                    "Not enough free space",
+                    &body,
+                );
+            } else if let Some(free) = manifest.free_bytes {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!("{} free at the destination", ui::format_bytes(free)))
+                        .font(body(12.0))
+                        .color(TEXT_DIM),
+                );
+            }
+
             ui.add_space(14.0);
 
             // ---- Accept / decline ---------------------------------------

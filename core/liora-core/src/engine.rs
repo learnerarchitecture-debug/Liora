@@ -164,35 +164,48 @@ impl EngineConfig {
     }
 }
 
-/// Persisted per-device settings (doc 08 §2): storage layout. Loaded from
-/// `<data_dir>/settings.json` and written by `set_storage`.
+/// Persisted per-device settings (doc 08 §2): storage layout and the sender
+/// bandwidth cap. Loaded from `<data_dir>/settings.json`, written crash-safely
+/// by `set_storage` / `set_bandwidth_limit`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SettingsFile {
     layout: String,
+    /// Sender bandwidth cap in bytes/sec (0 = unlimited).
+    #[serde(default)]
+    bandwidth_bps: u64,
 }
+
+/// Sanity ceiling for a bandwidth cap (10 GiB/s). Anything larger is treated as
+/// a malformed value and clamped, so a bad config can never "unlimit" by
+/// overflow or wedge the limiter.
+const MAX_BANDWIDTH_BPS: u64 = 10 * 1024 * 1024 * 1024;
 
 fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join("settings.json")
 }
 
-fn load_layout(data_dir: &Path) -> Option<String> {
+fn load_settings(data_dir: &Path) -> SettingsFile {
     std::fs::read_to_string(settings_path(data_dir))
         .ok()
         .and_then(|raw| serde_json::from_str::<SettingsFile>(&raw).ok())
-        .map(|s| s.layout)
-        .filter(|l| l == "categories" || l == "single_folder")
+        .unwrap_or_default()
 }
 
-fn save_layout(data_dir: &Path, layout: &str) -> Result<(), String> {
+/// Normalize a persisted/queried bandwidth cap: clamp to [`MAX_BANDWIDTH_BPS`].
+fn clamp_bandwidth(bps: u64) -> u64 {
+    bps.min(MAX_BANDWIDTH_BPS)
+}
+
+fn save_settings(data_dir: &Path, layout: &str, bandwidth_bps: u64) -> Result<(), String> {
     let raw = serde_json::to_vec_pretty(&SettingsFile {
         layout: layout.to_string(),
+        bandwidth_bps: clamp_bandwidth(bandwidth_bps),
     })
     .map_err(|e| e.to_string())?;
-    let path = settings_path(data_dir);
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, raw).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    storage::atomic_write_bytes(&settings_path(data_dir), &raw)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +303,9 @@ struct EngineInner {
     /// Effective receiver root (may differ from `cfg.download_root` when the
     /// user picks a single-folder root, doc 08 §3.3).
     storage_root: Mutex<PathBuf>,
+    /// Live sender bandwidth cap in bytes/sec (0 = unlimited). Shared with every
+    /// active sender worker so `set_bandwidth_limit` retunes a running transfer.
+    bandwidth: Arc<AtomicU64>,
     /// Debug-build only test hook: drop the live session's control socket so
     /// the resume path can be exercised end to end in loopback tests.
     #[cfg(debug_assertions)]
@@ -317,6 +333,43 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 fn session_short(id: &[u8; 16]) -> String {
     hex_encode(&id[..4])
+}
+
+/// Human-readable byte count for user-facing messages (e.g. "1.9 GiB").
+fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = n as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{n} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Disk-space preflight for accepting a manifest. Returns `Ok(())` when the
+/// destination can hold `needed` bytes **or** when the free space cannot be
+/// determined (fail-open: a transfer is never blocked solely because the OS did
+/// not report free space). Returns `Err` with an actionable message only when
+/// the destination is definitively too small.
+fn check_disk_space(inner: &EngineInner, needed: u64) -> Result<(), String> {
+    if needed == 0 {
+        return Ok(());
+    }
+    let root = inner.download_root();
+    match storage::disk::free_space(&root) {
+        None => Ok(()), // unknown: do not block the transfer
+        Some(free) if free >= needed => Ok(()),
+        Some(free) => Err(format!(
+            "Not enough free space: this transfer needs {} but only {} is available on the destination. Free up space, pick a different folder, or decline.",
+            human_bytes(needed),
+            human_bytes(free)
+        )),
+    }
 }
 
 fn is_session_active(phase: &str) -> bool {
@@ -493,13 +546,16 @@ impl Engine {
             .unwrap_or_else(|| "Liora Device".into());
         let trust = TrustStore::load(&cfg.data_dir);
         // A persisted `settings.json` layout wins over the platform default so
-        // the user's choice survives restarts.
-        let layout = load_layout(&cfg.data_dir)
+        // the user's choice survives restarts. Same for the bandwidth cap.
+        let settings = load_settings(&cfg.data_dir);
+        let layout = Some(settings.layout)
+            .filter(|l| l == "categories" || l == "single_folder")
             .or_else(|| {
                 (cfg.layout == "single_folder" || cfg.layout == "categories")
                     .then(|| cfg.layout.clone())
             })
             .unwrap_or_else(|| "categories".into());
+        let bandwidth_bps = clamp_bandwidth(settings.bandwidth_bps);
         let initial_root = cfg.download_root.clone();
         let snap = Snapshot {
             phase: "idle".into(),
@@ -507,6 +563,7 @@ impl Engine {
             download_root: initial_root.display().to_string(),
             discoverable: false,
             storage_layout: layout.clone(),
+            bandwidth_limit_bps: bandwidth_bps,
             ..Default::default()
         };
         let inner = Arc::new(EngineInner {
@@ -534,6 +591,7 @@ impl Engine {
             trust: Mutex::new(trust),
             layout: Mutex::new(layout.clone()),
             storage_root: Mutex::new(initial_root),
+            bandwidth: Arc::new(AtomicU64::new(bandwidth_bps)),
             #[cfg(debug_assertions)]
             drop_control: AtomicBool::new(false),
         });
@@ -965,6 +1023,7 @@ impl Engine {
             "join_trusted" => self.cmd_join_trusted(v),
             "reset_identity" => self.cmd_reset_identity(),
             "set_storage" => self.cmd_set_storage(v),
+            "set_bandwidth_limit" => self.cmd_set_bandwidth_limit(v),
             "disconnect_all" => self.cmd_disconnect_all(),
             #[cfg(debug_assertions)]
             "debug_drop_control" => {
@@ -1324,6 +1383,20 @@ impl Engine {
         if self.phase() != "manifest_review" {
             edbg!("accept_manifest rejected: phase={}", self.phase());
             return Err("No manifest is waiting for review".into());
+        }
+        // Disk-space preflight (fail-open when free space is unknown): refuse a
+        // manifest the destination plainly cannot hold, before any data moves.
+        let needed = {
+            let st = self.inner.state.lock().unwrap();
+            st.snap
+                .manifest
+                .as_ref()
+                .map(|m| m.total_bytes)
+                .unwrap_or(0)
+        };
+        if let Err(e) = check_disk_space(&self.inner, needed) {
+            edbg!("accept_manifest rejected: {e}");
+            return Err(e);
         }
         let tx = self.session_cmd(SessionCmd::Accept)?;
         let _ = tx.send(SessionCmd::Accept);
@@ -1735,7 +1808,8 @@ impl Engine {
             let mut cur = self.inner.layout.lock().unwrap();
             *cur = layout.to_string();
         }
-        save_layout(&self.inner.cfg.data_dir, layout)?;
+        let bandwidth = self.inner.bandwidth.load(Ordering::Relaxed);
+        save_settings(&self.inner.cfg.data_dir, layout, bandwidth)?;
         let root = self.inner.download_root();
         let mut st = self.inner.state.lock().unwrap();
         st.snap.storage_layout = layout.to_string();
@@ -1744,6 +1818,30 @@ impl Engine {
         self.inner
             .activity_push("session", "Storage layout was changed.");
         self.inner.refresh_trust_snapshot();
+        Ok(())
+    }
+
+    /// Cap (or clear) the sender bandwidth. `bytes_per_sec` is a u64; `0` means
+    /// unlimited. Applied live to any active sender and persisted to settings.
+    fn cmd_set_bandwidth_limit(&self, v: &Value) -> Result<(), String> {
+        let Some(bps) = v.get("bytes_per_sec").and_then(Value::as_u64) else {
+            return Err("bytes_per_sec must be a non-negative integer".into());
+        };
+        let bps = clamp_bandwidth(bps);
+        self.inner.bandwidth.store(bps, Ordering::Relaxed);
+        let layout = self.inner.layout();
+        save_settings(&self.inner.cfg.data_dir, &layout, bps)
+            .map_err(|e| format!("could not persist bandwidth limit: {e}"))?;
+        {
+            let mut st = self.inner.state.lock().unwrap();
+            st.snap.bandwidth_limit_bps = bps;
+        }
+        let detail = if bps == 0 {
+            "Bandwidth limit cleared (unlimited).".to_string()
+        } else {
+            format!("Bandwidth capped at {bps} bytes per second.")
+        };
+        self.inner.activity_push("session", &detail);
         Ok(())
     }
 
@@ -2223,7 +2321,7 @@ fn sender_session(
             return;
         }
     };
-    let ctx = SenderCtx::new(manifest.clone());
+    let ctx = SenderCtx::new(manifest.clone(), inner.bandwidth.clone());
     sender_run(inner, token, info, cmd_rx, manifest, ctx.clone());
     ctx.cancel();
 }
@@ -4615,10 +4713,18 @@ fn build_manifest_view(v: &ValidatedManifest, download_root: &Path, layout: &str
         })
         .collect();
     category_counts.sort_by(|a, b| a.category.cmp(&b.category));
+    let total_bytes = v.total_bytes();
+    // Disk-space preflight: probe the destination filesystem. `None` means the
+    // free space could not be read, in which case we never claim a problem.
+    let free_bytes = storage::disk::free_space(download_root);
+    let insufficient_space = match free_bytes {
+        Some(free) => free < total_bytes,
+        None => false,
+    };
     ManifestView {
         total_files: v.files().count() as u32,
         total_dirs: v.dirs().count() as u32,
-        total_bytes: v.total_bytes(),
+        total_bytes,
         entries,
         dangerous,
         danger_reasons,
@@ -4634,6 +4740,8 @@ fn build_manifest_view(v: &ValidatedManifest, download_root: &Path, layout: &str
                 download_root.display()
             )
         },
+        free_bytes,
+        insufficient_space,
     }
 }
 

@@ -124,17 +124,10 @@ fn store_path(dir: &Path) -> std::path::PathBuf {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, path)
+    // Shared crash-safe writer (tmp + fsync + atomic rename + dir fsync). The
+    // trust store and the key file both go through it so a power cut can never
+    // leave a half-written store behind.
+    liora_storage::atomic_write_bytes(path, bytes).map(|_| ())
 }
 
 fn tag_for(

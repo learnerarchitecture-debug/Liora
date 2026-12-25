@@ -606,6 +606,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(height: 24),
 
+                    // ---- Transfer speed ----------------------------------------
+                    const SectionHeader(
+                      title: 'Transfer speed',
+                      subtitle: 'Cap how fast Liora sends. Applies to the current transfer immediately.',
+                    ),
+                    const SizedBox(height: 12),
+                    LioraCard(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              const FileGlyph(icon: Icons.speed_outlined, color: LioraColors.ion400, size: 40),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  snapshot.bandwidthLimitBps == 0
+                                      ? 'Unlimited — Liora uses as much of the local link as it can.'
+                                      : 'Capped at ${formatBytes(snapshot.bandwidthLimitBps)}/s.',
+                                  style: LioraText.body.copyWith(color: LioraColors.textPrimary.withValues(alpha: 0.86)),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text('LIMIT', style: LioraText.caption.copyWith(letterSpacing: 1.1, color: LioraColors.slate500)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: <Widget>[
+                              for (final preset in _bandwidthPresets)
+                                _BandwidthChip(
+                                  label: preset.$1,
+                                  selected: snapshot.bandwidthLimitBps == preset.$2,
+                                  onTap: () async {
+                                    final error = await engine.setBandwidthLimit(preset.$2);
+                                    if (!context.mounted) return;
+                                    if (error != null) {
+                                      showLioraSnack(context, error, error: true);
+                                    } else {
+                                      showLioraSnack(
+                                        context,
+                                        preset.$2 == 0
+                                            ? 'Bandwidth limit cleared.'
+                                            : 'Speed capped at ${preset.$1}.',
+                                      );
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'A lower limit keeps the device responsive and leaves room for other traffic on a crowded Wi-Fi network. The setting is remembered across restarts.',
+                            style: LioraText.caption.copyWith(height: 1.4),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
                     // ---- About -------------------------------------------------
                     const SectionHeader(title: 'About'),
                     const SizedBox(height: 12),
@@ -1100,6 +1163,47 @@ class _InfoRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Bandwidth cap presets offered in Settings (label, bytes/sec). `0` = unlimited.
+const List<(String, int)> _bandwidthPresets = <(String, int)>[
+  ('Unlimited', 0),
+  ('2 MB/s', 2 * 1024 * 1024),
+  ('5 MB/s', 5 * 1024 * 1024),
+  ('10 MB/s', 10 * 1024 * 1024),
+  ('20 MB/s', 20 * 1024 * 1024),
+  ('50 MB/s', 50 * 1024 * 1024),
+];
+
+/// A selectable bandwidth-limit chip in the Settings "Transfer speed" card.
+class _BandwidthChip extends StatelessWidget {
+  const _BandwidthChip({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? LioraColors.ion500.withValues(alpha: 0.22) : LioraColors.ink900.withValues(alpha: 0.5),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Text(
+            label,
+            style: LioraText.labelSmall.copyWith(
+              color: selected ? LioraColors.ion300 : LioraColors.textSecondary,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
       ),
     );
   }

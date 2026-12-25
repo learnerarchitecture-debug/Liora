@@ -74,6 +74,15 @@ pub struct ManifestView {
     pub categories: Vec<CategoryCount>,
     /// Destination hint text.
     pub destination_hint: String,
+    /// Free bytes on the destination filesystem at review time. `None` means it
+    /// could not be determined, in which case the preflight is skipped (never
+    /// treated as "no space").
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
+    /// True when the destination is known to lack space for `total_bytes`. The
+    /// receiver refuses to accept the manifest in this case until space frees up.
+    #[serde(default)]
+    pub insufficient_space: bool,
 }
 
 /// Outgoing file summary for the sender's selection screen.
@@ -331,6 +340,10 @@ pub struct Snapshot {
     pub reconnect_restored: bool,
     /// Storage layout (`categories` or `single_folder`).
     pub storage_layout: String,
+    /// Sender bandwidth cap in bytes per second. `0` means unlimited (default).
+    /// Persisted in `settings.json` and applied live to the active transfer.
+    #[serde(default)]
+    pub bandwidth_limit_bps: u64,
     /// True when the last QR/CODE session peer can be trusted (opt-in).
     pub can_trust_peer: bool,
     /// Security Center summary.

@@ -33,6 +33,15 @@ int jsonInt(dynamic value, [int fallback = 0]) {
   return fallback;
 }
 
+/// Nullable integer: `null` stays `null` (used for optional probes such as the
+/// destination free-space reading, where "unknown" must not collapse to 0).
+int? jsonIntOrNull(dynamic value) {
+  if (value is int) return value;
+  if (value is num) return value.round();
+  if (value is String) return int.tryParse(value);
+  return null;
+}
+
 double jsonDouble(dynamic value, [double fallback = 0]) {
   if (value is num) return value.toDouble();
   if (value is String) return double.tryParse(value) ?? fallback;
@@ -142,6 +151,8 @@ class ManifestInfo {
     required this.dangerReasons,
     required this.categories,
     required this.destinationHint,
+    this.freeBytes,
+    this.insufficientSpace = false,
   });
 
   final int totalFiles;
@@ -152,6 +163,13 @@ class ManifestInfo {
   final List<String> dangerReasons;
   final List<ManifestCategory> categories;
   final String destinationHint;
+
+  /// Free bytes on the destination filesystem at review time; `null` when the
+  /// engine could not determine it (preflight then shows no warning).
+  final int? freeBytes;
+
+  /// True when the destination is known to lack space for [totalBytes].
+  final bool insufficientSpace;
 
   factory ManifestInfo.fromJson(Map<String, dynamic> json) => ManifestInfo(
         totalFiles: jsonInt(json['total_files']),
@@ -170,6 +188,8 @@ class ManifestInfo {
             .map(ManifestCategory.fromJson)
             .toList(growable: false),
         destinationHint: jsonString(json['destination_hint']),
+        freeBytes: jsonIntOrNull(json['free_bytes']),
+        insufficientSpace: jsonBool(json['insufficient_space']),
       );
 }
 
@@ -542,6 +562,7 @@ class LioraSnapshot {
     this.reconnectDeadlineMs = 0,
     this.reconnectRestored = false,
     this.storageLayout = 'categories',
+    this.bandwidthLimitBps = 0,
     this.canTrustPeer = false,
     this.security = const SecurityInfo(),
   });
@@ -573,6 +594,8 @@ class LioraSnapshot {
   final int reconnectDeadlineMs;
   final bool reconnectRestored;
   final String storageLayout; // "categories" | "single_folder"
+  /// Sender bandwidth cap in bytes/sec (0 = unlimited).
+  final int bandwidthLimitBps;
   final bool canTrustPeer;
   final SecurityInfo security;
 
@@ -669,6 +692,7 @@ class LioraSnapshot {
       storageLayout: jsonString(json['storage_layout'], 'categories').isEmpty
           ? 'categories'
           : jsonString(json['storage_layout'], 'categories'),
+      bandwidthLimitBps: jsonInt(json['bandwidth_limit_bps']),
       canTrustPeer: jsonBool(json['can_trust_peer']),
       security: SecurityInfo.fromJson(jsonMap(json['security']) ?? const <String, dynamic>{}),
     );

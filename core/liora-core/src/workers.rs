@@ -150,6 +150,64 @@ pub(crate) struct SenderShared {
     pub generation: u64,
 }
 
+/// A token-bucket rate limiter that caps sender throughput.
+///
+/// `bytes_per_sec == 0` disables limiting (the default). Otherwise tokens
+/// accrue at the configured rate up to a one-second burst cap, and
+/// [`BandwidthLimiter::acquire`] blocks — in short slices so a changed limit
+/// or an abort stays responsive — until `n` bytes of credit are available, then
+/// consumes them. This paces part dispatch without altering the wire protocol.
+pub(crate) struct BandwidthLimiter {
+    bytes_per_sec: Arc<AtomicU64>,
+    /// Set when the transfer is cancelled / failed / reconnecting so a long
+    /// throttle sleep never outlives the session it belongs to.
+    abort: Arc<AtomicBool>,
+    /// `(available token bytes, instant of the last refill)`.
+    state: Mutex<(f64, Instant)>,
+}
+
+impl BandwidthLimiter {
+    pub fn new(bytes_per_sec: Arc<AtomicU64>, abort: Arc<AtomicBool>) -> Self {
+        BandwidthLimiter {
+            bytes_per_sec,
+            abort,
+            state: Mutex::new((0.0, Instant::now())),
+        }
+    }
+
+    /// Block until `n` bytes may be sent. Returns immediately when unlimited or
+    /// when `abort` is set (the caller re-checks session state afterwards).
+    pub fn acquire(&self, n: usize) {
+        let bps_u64 = self.bytes_per_sec.load(Ordering::Relaxed);
+        if bps_u64 == 0 {
+            return; // unlimited
+        }
+        let bps = bps_u64 as f64;
+        let cap = bps; // one second of burst credit
+        let need = n as f64;
+        loop {
+            if self.abort.load(Ordering::Relaxed) {
+                return;
+            }
+            let slice = {
+                let mut st = self.state.lock().unwrap();
+                let (tokens, last) = &mut *st;
+                let now = Instant::now();
+                let elapsed = now.duration_since(*last).as_secs_f64().max(0.0);
+                *tokens = (*tokens + elapsed * bps).min(cap);
+                *last = now;
+                if *tokens >= need {
+                    *tokens -= need;
+                    return; // fully charged: dispatch now
+                }
+                let deficit = need - *tokens;
+                Duration::from_secs_f64(deficit / bps).min(Duration::from_millis(50))
+            };
+            thread::sleep(slice);
+        }
+    }
+}
+
 /// Sender transfer context shared by the session thread and data workers.
 pub(crate) struct SenderCtx {
     pub manifest: SourceManifest,
@@ -159,11 +217,18 @@ pub(crate) struct SenderCtx {
     pub cond: Condvar,
     /// Live data sockets of the current generation (shut down on reconnect).
     pub connections: Mutex<Vec<TcpStream>>,
+    /// Live sender bandwidth cap in bytes/sec (0 = unlimited), shared with the
+    /// engine so `set_bandwidth_limit` can retune an active transfer.
+    pub bandwidth: Arc<AtomicU64>,
+    /// Set when the transfer is cancelled/failed/reconnecting; interrupts any
+    /// in-progress [`BandwidthLimiter::acquire`] sleep.
+    pub abort: Arc<AtomicBool>,
 }
 
 impl SenderCtx {
-    /// Build dispatch tables for a manifest.
-    pub fn new(manifest: SourceManifest) -> Arc<Self> {
+    /// Build dispatch tables for a manifest. [bandwidth] is the live sender cap
+    /// in bytes/sec (0 = unlimited), shared with the engine for live retuning.
+    pub fn new(manifest: SourceManifest, bandwidth: Arc<AtomicU64>) -> Arc<Self> {
         let file_entries: Vec<&msg::ManifestEntry> = manifest
             .entries
             .iter()
@@ -216,11 +281,14 @@ impl SenderCtx {
             }),
             cond: Condvar::new(),
             connections: Mutex::new(Vec::new()),
+            bandwidth,
+            abort: Arc::new(AtomicBool::new(false)),
         })
     }
 
     /// Permanently mark the transfer failed (control loop).
     pub fn fail(&self, reason: u32) {
+        self.abort.store(true, Ordering::Relaxed);
         let mut st = self.shared.lock().unwrap();
         if st.fail_reason.is_none() {
             st.fail_reason = Some(reason);
@@ -235,6 +303,7 @@ impl SenderCtx {
         if st.generation != generation {
             return;
         }
+        self.abort.store(true, Ordering::Relaxed);
         if st.fail_reason.is_none() {
             st.fail_reason = Some(reason);
         }
@@ -335,6 +404,7 @@ impl SenderCtx {
 
     /// Stop all workers (cancel/cleanup).
     pub fn cancel(&self) {
+        self.abort.store(true, Ordering::Relaxed);
         let mut st = self.shared.lock().unwrap();
         st.cancelled = true;
         self.cond.notify_all();
@@ -634,6 +704,9 @@ pub(crate) fn sender_worker(
     let mut handles: HashMap<PathBuf, SourceHandle> = HashMap::new();
     let mut in_flight: Vec<usize> = Vec::with_capacity(pipeline_depth);
     let mut retry_queue: Vec<usize> = Vec::new();
+    // Paces part dispatch to the live bandwidth cap (0 = unlimited). Reads the
+    // shared atomic so `set_bandwidth_limit` retunes this stream on the fly.
+    let limiter = BandwidthLimiter::new(ctx.bandwidth.clone(), ctx.abort.clone());
     let mut done_picking;
 
     loop {
@@ -736,6 +809,10 @@ pub(crate) fn sender_worker(
             }
             let expect = expected_part_len(size, part_count, part_index) as usize;
             let part = &payload[..expect];
+            // Throttle to the bandwidth cap before committing this part. The
+            // cancelled/generation check just below catches an abort that
+            // arrives while we were waiting for credit.
+            limiter.acquire(part.len());
             let hash = liora_transfer::hash_part(part);
             {
                 let mut st = ctx.shared.lock().unwrap();
@@ -1464,6 +1541,51 @@ fn process_data_frame(
 mod tests {
     use super::*;
     use liora_proto::framing::PART_SIZE;
+
+    #[test]
+    fn limiter_unlimited_is_instant() {
+        let bps = Arc::new(AtomicU64::new(0)); // 0 = unlimited
+        let abort = Arc::new(AtomicBool::new(false));
+        let limiter = BandwidthLimiter::new(bps, abort);
+        let start = Instant::now();
+        // A large "part" must not block when limiting is off.
+        limiter.acquire(64 * 1024 * 1024);
+        assert!(start.elapsed() < Duration::from_millis(50));
+    }
+
+    #[test]
+    fn limiter_caps_throughput() {
+        // 10 MB/s cap; a 5 MB part needs ~0.5 s of credit.
+        let bps = Arc::new(AtomicU64::new(10_000_000));
+        let abort = Arc::new(AtomicBool::new(false));
+        let limiter = BandwidthLimiter::new(bps.clone(), abort.clone());
+        let start = Instant::now();
+        limiter.acquire(5_000_000);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(300),
+            "limiter should throttle, elapsed={elapsed:?}"
+        );
+        assert!(elapsed < Duration::from_secs(5));
+        // Raising the cap to unlimited lets the next acquire through at once.
+        bps.store(0, Ordering::Relaxed);
+        let start = Instant::now();
+        limiter.acquire(5_000_000);
+        assert!(start.elapsed() < Duration::from_millis(50));
+    }
+
+    #[test]
+    fn limiter_abort_interrupts_sleep() {
+        // A very low rate would block for a very long time; abort must cut it
+        // short so a cancelled transfer never stalls inside the limiter.
+        let bps = Arc::new(AtomicU64::new(1_000));
+        let abort = Arc::new(AtomicBool::new(false));
+        let limiter = BandwidthLimiter::new(bps, abort.clone());
+        abort.store(true, Ordering::Relaxed);
+        let start = Instant::now();
+        limiter.acquire(1_000_000);
+        assert!(start.elapsed() < Duration::from_millis(100));
+    }
 
     #[test]
     fn file_name_takes_last_component() {

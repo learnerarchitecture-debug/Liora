@@ -703,6 +703,23 @@ impl LioraApp {
         }
     }
 
+    /// Cap (or clear) the sender bandwidth. `bytes_per_sec == 0` clears it.
+    /// Applied live to an active transfer and persisted across restarts.
+    pub fn set_bandwidth_limit(&mut self, bytes_per_sec: u64) {
+        let ok_msg = if bytes_per_sec == 0 {
+            "Bandwidth limit cleared."
+        } else {
+            "Transfer speed capped."
+        };
+        let ok = self.cmd_with_toast(
+            json!({ "cmd": "set_bandwidth_limit", "bytes_per_sec": bytes_per_sec }),
+            ok_msg,
+        );
+        if ok {
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
     /// Pick a single-folder root via the native folder dialog.
     pub fn choose_storage_root(&mut self) {
         if let Some(folder) = rfd::FileDialog::new()

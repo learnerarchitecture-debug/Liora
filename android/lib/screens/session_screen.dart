@@ -490,6 +490,23 @@ class _ManifestReviewBody extends StatelessWidget {
             color: LioraColors.solar400,
           ),
         ],
+        if (manifest.insufficientSpace) ...<Widget>[
+          const SizedBox(height: 14),
+          InfoCard(
+            icon: Icons.storage_rounded,
+            title: 'Not enough free space',
+            message: manifest.freeBytes == null
+                ? 'This transfer needs ${formatBytes(manifest.totalBytes)}, which is more than the destination can hold. Free up space or choose a different folder before accepting.'
+                : 'This transfer needs ${formatBytes(manifest.totalBytes)} but only ${formatBytes(manifest.freeBytes!)} is free on the destination. Free up space or choose a different folder before accepting.',
+            color: LioraColors.solar400,
+          ),
+        ] else if (manifest.freeBytes != null) ...<Widget>[
+          const SizedBox(height: 10),
+          Text(
+            '${formatBytes(manifest.freeBytes!)} free on the destination',
+            style: LioraText.caption.copyWith(height: 1.4),
+          ),
+        ],
         const SizedBox(height: 14),
         SectionHeader(
           title: 'Contents',

@@ -520,6 +520,13 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         if (root != null && root.isNotEmpty) 'root': root,
       });
 
+  /// Cap the sender bandwidth. [bytesPerSec] of `0` clears the limit (unlimited).
+  /// Applied live to an active transfer and persisted across restarts.
+  Future<String?> setBandwidthLimit(int bytesPerSec) => command(<String, dynamic>{
+        'cmd': 'set_bandwidth_limit',
+        'bytes_per_sec': bytesPerSec,
+      });
+
   Future<String?> disconnectAll() => command(<String, dynamic>{'cmd': 'disconnect_all'});
 
   // ---------------------------------------------------------------------------

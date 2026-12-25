@@ -165,6 +165,70 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 
             ui.add_space(14.0);
 
+            // ---- Transfer speed -----------------------------------------
+            ui::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    ui::paint_icon(ui.painter(), Icon::Clock, rect, ION);
+                    ui::section_title(ui, "Transfer speed");
+                });
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(if app.snap.bandwidth_limit_bps == 0 {
+                        "Unlimited — Liora uses as much of the local link as it can.".to_string()
+                    } else {
+                        format!(
+                            "Capped at {}/s.",
+                            ui::format_bytes(app.snap.bandwidth_limit_bps)
+                        )
+                    })
+                    .font(body(13.0))
+                    .color(TEXT),
+                );
+                ui.add_space(6.0);
+                ui::field_caption(ui, "Limit");
+                let mut chosen: Option<u64> = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (label, bps) in [
+                        ("Unlimited", 0u64),
+                        ("2 MB/s", 2 * 1024 * 1024),
+                        ("5 MB/s", 5 * 1024 * 1024),
+                        ("10 MB/s", 10 * 1024 * 1024),
+                        ("20 MB/s", 20 * 1024 * 1024),
+                        ("50 MB/s", 50 * 1024 * 1024),
+                    ] {
+                        let selected = app.snap.bandwidth_limit_bps == bps;
+                        if ui::button(
+                            ui,
+                            label,
+                            if selected {
+                                ui::ButtonKind::Primary
+                            } else {
+                                ui::ButtonKind::Secondary
+                            },
+                        ) {
+                            chosen = Some(bps);
+                        }
+                    }
+                });
+                if let Some(bps) = chosen {
+                    if bps != app.snap.bandwidth_limit_bps {
+                        app.set_bandwidth_limit(bps);
+                    }
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "A lower limit keeps the device responsive and leaves room for other traffic. Remembered across restarts.",
+                    )
+                    .font(body(12.0))
+                    .color(TEXT_DIM),
+                );
+            });
+
+            ui.add_space(14.0);
+
             // ---- Appearance ---------------------------------------------
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());

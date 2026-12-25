@@ -2,6 +2,34 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [Unreleased]
+
+Large-transfer quality-of-life features from the post-0.1.2 backlog. All are
+additive and keep the `liora/1` wire format unchanged, so 0.1.x peers interoperate.
+
+### Added
+
+- **Disk-space preflight**: before a receiver accepts a manifest, the engine
+  probes free space on the destination filesystem (`statvfs` /
+  `GetDiskFreeSpaceExW`) and refuses the transfer when it plainly cannot fit,
+  with an actionable message. The review screen shows the available space; the
+  check fails open when free space cannot be read, so a transfer is never
+  blocked by a missing probe.
+- **Sender bandwidth limiter**: a token-bucket cap on send throughput, set from
+  Settings → Transfer speed (Android) or Settings → Transfer speed (desktop).
+  `0` means unlimited. It applies live to an in-progress transfer and is
+  persisted in `settings.json`.
+- **Crash-safe metadata writes**: the trust store, `settings.json`, and desktop
+  UI preferences are now written via a shared temp-file + `fsync` + atomic
+  rename helper, so a power cut can never leave a truncated or zero-length
+  state file behind.
+
+### Changed
+
+- `liora-storage` gained a small, safe FFI surface (`disk::free_space`,
+  `atomic_write_bytes`) — the only FFI in the workspace; every other crate keeps
+  `#![forbid(unsafe_code)]`.
+
 ## [0.1.2] - 2026-12-25
 
 Update-flow polish, large-transfer speed work, and release/CI housekeeping.

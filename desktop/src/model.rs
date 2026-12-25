@@ -44,6 +44,8 @@ pub struct Snapshot {
     pub reconnect_restored: bool,
     /// Storage layout (`categories` or `single_folder`).
     pub storage_layout: String,
+    /// Sender bandwidth cap in bytes/sec (0 = unlimited).
+    pub bandwidth_limit_bps: u64,
     /// True when the last QR/CODE session peer can be trusted (opt-in).
     pub can_trust_peer: bool,
     /// Security Center summary.
@@ -128,6 +130,11 @@ pub struct Manifest {
     pub danger_reasons: Vec<String>,
     pub categories: Vec<CategoryCount>,
     pub destination_hint: String,
+    /// Free bytes on the destination filesystem at review time (`None` when
+    /// the engine could not determine it — the preflight then shows no warning).
+    pub free_bytes: Option<u64>,
+    /// True when the destination is known to lack space for `total_bytes`.
+    pub insufficient_space: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

@@ -7,6 +7,13 @@
 //! and are unioned with the receiver's own magic-byte sniff. Dangerous types
 //! (active content, executables, installers, scripts, macro documents, disk
 //! images, shortcuts) are routed to `Apps` and never auto-opened.
+//!
+//! This crate is also the home of the two small pieces of OS glue the receiver
+//! needs that cannot live in the `#![forbid(unsafe_code)]` crates: the
+//! [`disk`] free-space probe (preflight) and [`atomic_write_bytes`] (crash-safe
+//! metadata persistence).
+
+pub mod disk;
 
 use std::path::{Path, PathBuf};
 
@@ -656,6 +663,56 @@ pub fn ensure_parent(path: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// Write `bytes` to `path` crash-safely.
+///
+/// The payload is written to a unique temporary file in the same directory,
+/// flushed to stable storage (`sync_all`), then atomically renamed over `path`
+/// (same-directory `rename` is atomic on both Windows and Unix). On Unix the
+/// parent directory is also fsynced so the rename itself survives a power cut.
+/// A crash at any point therefore leaves either the old file or the complete
+/// new file — never a truncated or zero-length one.
+///
+/// Returns the number of bytes written. Errors are surfaced to the caller, who
+/// decides how fatal a persistence failure is.
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<usize> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Unique temp name so concurrent writers cannot clobber each other's tmp.
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{:?}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        // Push the payload to stable storage before the rename is made visible.
+        f.sync_all()?;
+    }
+    // Tighten permissions on Unix before the file becomes the real one.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
+    // Best effort: fsync the directory entry so the rename is durable too.
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+    }
+    Ok(bytes.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -771,5 +828,28 @@ mod tests {
             classify_extension("disk.iso").1 & FLAG_DANGEROUS_DISK_IMAGE,
             0
         );
+    }
+
+    #[test]
+    fn atomic_write_replaces_content_completely() {
+        let dir = std::env::temp_dir().join(format!("liora-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings.json");
+        // First write, then an overwrite: the final file must hold exactly the
+        // new bytes and no temporary files may remain.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, b"old contents that are much longer").unwrap();
+        atomic_write_bytes(&path, b"{\"layout\":\"categories\"}").unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"{\"layout\":\"categories\"}"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files should remain");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

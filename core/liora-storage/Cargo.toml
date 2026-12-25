@@ -7,3 +7,11 @@ authors.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 # license intentionally unset at workspace level (doc 00 §11 item 3); repository is set at workspace level (doc 12 §11).
+
+# Free-disk-space preflight probe (disk.rs). These are the only FFI dependencies
+# in the workspace; every other crate keeps #![forbid(unsafe_code)].
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
