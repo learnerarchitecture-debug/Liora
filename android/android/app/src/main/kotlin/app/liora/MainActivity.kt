@@ -314,6 +314,12 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
+                    // Opt-in "write received files straight to Downloads" mode
+                    // (All Files Access). Only Android 11+; reported, never forced.
+                    "getDirectDownloadInfo" -> result.success(getDirectDownloadInfo())
+                    "requestAllFilesAccess" -> {
+                        runOnUiThread { result.success(requestAllFilesAccess()) }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -323,7 +329,7 @@ class MainActivity : FlutterActivity() {
     private fun getVersionInfo(): Map<String, Any> {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val versionName = info.versionName ?: "0.1.4"
+            val versionName = info.versionName ?: "0.1.5"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
             } else {
@@ -332,7 +338,59 @@ class MainActivity : FlutterActivity() {
             }
             mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
         } catch (_: Throwable) {
-            mapOf("versionName" to "0.1.4", "versionCode" to 5)
+            mapOf("versionName" to "0.1.5", "versionCode" to 6)
+        }
+    }
+
+    /**
+     * Capability info for the opt-in "write received files straight to Downloads"
+     * mode. `available` is true on Android 11+ (API 30), where All Files Access
+     * exists; `granted` reflects whether the user has enabled it; `root` is the
+     * public `Download/Liora` directory the engine should use as its receive root
+     * so files land in Downloads with no staging copy.
+     */
+    private fun getDirectDownloadInfo(): Map<String, Any?> {
+        val available = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val granted = if (available) isAllFilesAccessGranted() else false
+        val root: String? = if (available) {
+            try {
+                val downloads =
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                File(downloads, "Liora").absolutePath
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        return mapOf<String, Any?>(
+            "available" to available,
+            "granted" to granted,
+            "root" to root,
+        )
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private fun isAllFilesAccessGranted(): Boolean = Environment.isExternalStorageManager()
+
+    /** Open the system "All files access" page for this app. True if launched. */
+    private fun requestAllFilesAccess(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName"),
+                )
+            )
+            true
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                true
+            } catch (_: Throwable) {
+                false
+            }
         }
     }
 

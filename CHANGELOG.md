@@ -2,6 +2,41 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [0.1.5] - 2026-12-26
+
+Adds an opt-in way to receive very large files on Android without a staging
+copy. The default behavior is unchanged.
+
+### Added
+
+- **Opt-in "write straight to Downloads" receive mode (Android):** a new
+  Settings → Storage toggle. When enabled — and the user grants the Android 11+
+  "All files access" permission — received files are written directly into the
+  public `Download/Liora/<category>/` folder instead of being staged in private
+  app storage and then copied to Downloads. This removes the second copy, so a
+  large receive needs roughly half the free space (one copy instead of two).
+  Turning the option on without the permission opens the system page to grant
+  it; the toggle declines while a transfer is active and applies by restarting
+  the engine.
+
+### Notes
+
+- This mode is strictly opt-in and additive. With it off (the default), Liora
+  keeps using the scoped MediaStore import exactly as before.
+- It relies on `MANAGE_EXTERNAL_STORAGE` ("All files access"), a broad,
+  privacy-sensitive permission that is only ever granted by the user in system
+  settings. It is declared in the manifest but unused unless the option is
+  enabled.
+- The direct write path goes through Android's shared-storage (FUSE) layer, so
+  throughput can differ from the private-staging path; it trades a little I/O
+  speed for the space savings.
+- **Pending on-device verification:** the All-Files-Access direct-write path
+  could not be exercised on a physical phone during development. It is opt-in
+  and clearly labeled; please test it (enable, grant, receive, confirm the file
+  lands in `Download/Liora`) and report anything unexpected.
+- Android versionName 0.1.5 / versionCode 6; desktop 0.1.5. Windows artifacts
+  remain Authenticode-signed with the self-signed project certificate.
+
 ## [0.1.4] - 2026-12-26
 
 Follow-up to the 0.1.3 backlog: network-change resilience and reclaiming the

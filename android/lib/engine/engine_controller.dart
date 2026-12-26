@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../platform/file_cache.dart';
 import '../platform/media_import.dart';
+import '../platform/storage_access.dart';
 import '../platform/transfer_notification.dart';
 import 'demo_transport.dart';
 import 'models.dart';
@@ -80,6 +81,14 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   bool _reducedMotion = false;
   String _language = 'en';
 
+  /// Opt-in preference: write received files straight into public
+  /// Download/Liora (All Files Access) instead of staging + MediaStore import.
+  bool _directDownloads = false;
+
+  /// True while the running engine is actually using the direct receive root
+  /// (preference set AND permission granted). Decided at engine start.
+  bool _directModeActive = false;
+
   EngineTransport? _transport;
   Timer? _pollTimer;
   String? _lastRaw;
@@ -96,6 +105,14 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
   String get themeMode => _themeMode;
   bool get reducedMotion => _reducedMotion;
   String get language => _language;
+
+  /// The user's direct-to-Downloads preference (may be off if the permission is
+  /// not granted yet).
+  bool get directDownloads => _directDownloads;
+
+  /// True when the running engine is actually writing receives straight to
+  /// public Download/Liora (preference on AND All Files Access granted).
+  bool get directModeActive => _directModeActive;
 
   /// Alias currently shown in the UI (engine value once running, local
   /// preference otherwise).
@@ -198,6 +215,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         if (language is String && language.trim().isNotEmpty && language.length <= 16) {
           _language = language.trim();
         }
+        _directDownloads = decoded['direct_downloads'] == true;
       }
     } catch (error) {
       debugPrint('Liora: could not read preferences: $error');
@@ -216,6 +234,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         'theme_mode': _themeMode,
         'reduced_motion': _reducedMotion,
         'language': _language,
+        'direct_downloads': _directDownloads,
       }));
     } catch (error) {
       debugPrint('Liora: could not save preferences: $error');
@@ -250,6 +269,40 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
+  /// Toggle the opt-in direct-to-Downloads receive mode (All Files Access).
+  ///
+  /// When on (and granted), received files are written straight into public
+  /// Download/Liora with no staging copy — useful for very large transfers where
+  /// the staging + import step would need roughly double the free space. Requires
+  /// Android 11+ and the "All files access" permission; enabling without it opens
+  /// the system page. Applies by restarting the engine, so it declines while a
+  /// transfer is active.
+  Future<String?> setDirectDownloads(bool enabled) async {
+    if (!Platform.isAndroid) {
+      return 'Direct-to-Downloads is only available on Android.';
+    }
+    if (_directDownloads == enabled) return null;
+    final info = await StorageAccess.info();
+    if (enabled && !info.available) {
+      return 'This feature needs Android 11 or newer.';
+    }
+    final phase = _snapshot.phase;
+    final sessionActive = phase != 'idle' && phase != 'offer' && !_snapshot.isTerminal;
+    if (sessionActive) {
+      return 'Finish or cancel the current transfer first.';
+    }
+    if (enabled && !info.granted) {
+      await StorageAccess.requestAllFilesAccess();
+      return 'Allow "All files access" for Liora on the next screen, then turn this on again.';
+    }
+    _directDownloads = enabled;
+    await _savePrefs();
+    // Restart the engine so the new receive root takes effect cleanly.
+    await _startEngine();
+    _notify();
+    return null;
+  }
+
   // ---------------------------------------------------------------------------
   // Engine startup
   // ---------------------------------------------------------------------------
@@ -270,13 +323,27 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
       final sep = Platform.pathSeparator;
       final dataDir = Directory('${support.path}${sep}liora');
       final inboxDir = Directory('${dataDir.path}${sep}inbox');
-      _expectedDownloadRoot = inboxDir.path;
       await dataDir.create(recursive: true);
       await inboxDir.create(recursive: true);
 
+      // Choose the receive root. The opt-in direct-to-Downloads mode (All Files
+      // Access, Android 11+) points the engine straight at public
+      // Download/Liora so received files land there with no staging copy; the
+      // default stages in the app-private inbox and imports to Downloads after.
+      String downloadRoot = inboxDir.path;
+      _directModeActive = false;
+      if (_directDownloads && Platform.isAndroid) {
+        final info = await StorageAccess.info();
+        if (info.available && info.granted && info.root != null) {
+          downloadRoot = info.root!;
+          _directModeActive = true;
+        }
+      }
+      _expectedDownloadRoot = downloadRoot;
+
       final config = <String, dynamic>{
         'data_dir': dataDir.path,
-        'download_root': inboxDir.path,
+        'download_root': downloadRoot,
         'alias': _alias,
         'discovery': true,
         'listen_port': 0,
@@ -641,6 +708,17 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         key: key,
         message: 'Preview mode — sample files are not written to disk.',
       );
+      return;
+    }
+    // Direct-to-Downloads mode: the engine already wrote the files into public
+    // Download/Liora, so there is nothing to import — report them as saved.
+    if (_directModeActive) {
+      _import = ImportStatus(
+        phase: ImportPhase.done,
+        key: key,
+        imported: items.length,
+      );
+      _notify();
       return;
     }
     final seq = ++_importSeq;

@@ -191,12 +191,12 @@ cd ..
 # 3) Windows desktop — release exe, then the Inno Setup installer
 cd desktop
 cargo build --release -p liora-desktop   # -> target/release/liora-desktop.exe
-iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-0.1.4.exe
+iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-0.1.5.exe
 cd ..
 
 # 4) Linux (on a Linux host) — release binary + .deb/.rpm/AppImage
 cd desktop && cargo build --release --locked -p liora-desktop && cd ..
-bash desktop/installer/linux/build-linux-packages.sh 0.1.4 amd64 dist
+bash desktop/installer/linux/build-linux-packages.sh 0.1.5 amd64 dist
 ```
 
 Localization notes (Android ARB setup, remaining hard-coded strings, how to add Hindi): [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md). Linux packaging details: [`desktop/installer/linux/README.md`](desktop/installer/linux/README.md).

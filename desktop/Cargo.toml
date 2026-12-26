@@ -7,7 +7,7 @@ description = "Liora native desktop app (Windows + Linux): Rust egui/eframe on w
 # fields below are therefore explicit and must stay in sync with core/Cargo.toml
 # [workspace.package]. Build from this directory:
 #   cargo build --release --locked -p liora-desktop
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 authors = ["Ayush Gupta"]
 rust-version = "1.90"

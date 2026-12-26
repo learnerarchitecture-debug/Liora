@@ -596,6 +596,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             'Download/Liora/<category>/…  (e.g. Download/Liora/Documents)',
                             style: LioraText.monoStrong.copyWith(fontSize: 13, color: LioraColors.textPrimary),
                           ),
+                           const SizedBox(height: 14),
+                           const Divider(),
+                           const SizedBox(height: 8),
+                           Row(
+                             children: <Widget>[
+                               Expanded(
+                                 child: Column(
+                                   crossAxisAlignment: CrossAxisAlignment.start,
+                                   children: <Widget>[
+                                     Text('Write straight to Downloads',
+                                         style: LioraText.label.copyWith(fontSize: 14.5)),
+                                     const SizedBox(height: 2),
+                                     Text(
+                                       engine.directModeActive
+                                           ? 'On — received files go directly into Download/Liora with no extra copy. Best for very large transfers.'
+                                           : 'Off — files are staged privately, then copied into Download/Liora. Turn on (needs "All files access", Android 11+) to skip the copy and halve the space a large receive needs.',
+                                       style: LioraText.caption,
+                                     ),
+                                   ],
+                                 ),
+                               ),
+                               Switch.adaptive(
+                                 value: engine.directDownloads,
+                                 onChanged: (value) async {
+                                   final error = await engine.setDirectDownloads(value);
+                                   if (error != null && context.mounted) {
+                                     showLioraSnack(context, error, error: true);
+                                   }
+                                 },
+                               ),
+                             ],
+                           ),
                           const SizedBox(height: 8),
                           Text(
                             'Liora keeps no file history, no accounts and no cloud copy. Removing the app removes its private staging folder.',

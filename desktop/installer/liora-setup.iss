@@ -12,7 +12,7 @@
 #define MyAppName "Liora"
 ; Release builds may override with ISCC /DMyAppVersion=0.2.0.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.4"
+  #define MyAppVersion "0.1.5"
 #endif
 #define MyAppPublisher "Ayush Gupta"
 #define MyAppExeName "liora-desktop.exe"

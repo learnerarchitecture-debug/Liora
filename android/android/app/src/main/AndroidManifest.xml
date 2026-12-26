@@ -25,6 +25,11 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- Opt-in "write received files straight to Downloads" mode (Android 11+).
+         Only ever granted when the user enables it in Settings; the default
+         scoped MediaStore path is unchanged. Allows the engine to write the
+         receive root directly into public Download/Liora with no staging copy. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <uses-feature
         android:name="android.hardware.camera"
