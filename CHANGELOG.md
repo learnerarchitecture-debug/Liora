@@ -2,6 +2,38 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [0.1.4] - 2026-12-26
+
+Follow-up to the 0.1.3 backlog: network-change resilience and reclaiming the
+Android receive staging space. Additive; `liora/1` wire format unchanged.
+
+### Added
+
+- **Network-change re-advertisement**: when the device's local LAN addresses
+  change (Wi-Fi switch, DHCP renewal, interface flap), the engine notices on its
+  next state tick and re-advertises, so peers can find it again at the new
+  address. This complements the existing in-session resume, which already
+  reconnects a dropped transfer within its grace window — together they make a
+  mid-session network change far less likely to end the transfer. Applies to
+  Android and desktop.
+- **Android receive staging cleanup**: once a received file is successfully
+  published to public Downloads, its app-private staging copy is deleted, so a
+  large receive no longer keeps two full copies on disk. Only paths inside the
+  app's private data directory are ever removed (defensive guard), and a
+  cleanup failure never fails the import.
+
+### Notes
+
+- The Android transfer-time copy (engine staging → Downloads) still happens;
+  removing it entirely would mean rearchitecting the Android receive path to
+  stream received parts straight into MediaStore, which needs on-device
+  verification. The 0.1.4 change removes the *permanent* second copy.
+- Automatic reconnect of an already-dropped transfer remains bounded by the
+  existing resume grace window; 0.1.4 improves discoverability after the local
+  network changes rather than extending that window.
+- Android versionName 0.1.4 / versionCode 5; desktop 0.1.4. Windows artifacts
+  remain Authenticode-signed with the self-signed project certificate.
+
 ## [0.1.3] - 2026-12-25
 
 Large-transfer quality-of-life features from the post-0.1.2 backlog. All are

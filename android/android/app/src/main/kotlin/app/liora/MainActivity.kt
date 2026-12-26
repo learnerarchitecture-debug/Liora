@@ -323,7 +323,7 @@ class MainActivity : FlutterActivity() {
     private fun getVersionInfo(): Map<String, Any> {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val versionName = info.versionName ?: "0.1.3"
+            val versionName = info.versionName ?: "0.1.4"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
             } else {
@@ -332,7 +332,7 @@ class MainActivity : FlutterActivity() {
             }
             mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
         } catch (_: Throwable) {
-            mapOf("versionName" to "0.1.3", "versionCode" to 4)
+            mapOf("versionName" to "0.1.4", "versionCode" to 5)
         }
     }
 
@@ -787,6 +787,11 @@ class MainActivity : FlutterActivity() {
                         .put("name", savedName)
                         .put("location", "${Environment.DIRECTORY_DOWNLOADS}/$subDir/$savedName")
                 )
+                // Reclaim the staging copy: the file now lives in public
+                // Downloads, so the app-private inbox copy is redundant. Without
+                // this a large receive keeps two full copies on disk. Only paths
+                // inside app-private storage are ever deleted (defensive guard).
+                deleteStagingCopy(source)
             } catch (t: Throwable) {
                 failed.put(logName)
             }
@@ -797,6 +802,26 @@ class MainActivity : FlutterActivity() {
             .put("failed", failed)
             .put("saved", saved)
             .toString()
+    }
+
+    /**
+     * Delete a received file's app-private staging copy after it has been
+     * successfully published to public Downloads, so a large receive does not
+     * keep two full copies on disk. Defensive: only a path that resolves inside
+     * this app's private data directory is removed, so a mis-routed `final_path`
+     * can never delete user data. Best effort — a failure never fails the import.
+     */
+    private fun deleteStagingCopy(file: File) {
+        try {
+            val dataDir = applicationContext.filesDir.parentFile ?: return
+            val dataPath = dataDir.canonicalPath
+            val target = file.canonicalFile
+            val targetPath = target.path
+            if (targetPath == dataPath || targetPath.startsWith("$dataPath${File.separator}")) {
+                target.delete()
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     @android.annotation.TargetApi(Build.VERSION_CODES.Q)

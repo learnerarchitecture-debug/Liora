@@ -277,6 +277,9 @@ struct State {
     foreground: bool,
     /// Addresses seen when trusted receive was armed (interface-change disarm).
     trusted_receive_ips: Vec<Ipv4Addr>,
+    /// Last observed local LAN addresses; a change re-advertises so peers learn
+    /// the new address after a network switch (see `tick`).
+    last_network_ips: Vec<Ipv4Addr>,
     /// Absolute resume-grace deadline while a session is reconnecting.
     reconnect_deadline: Option<Instant>,
     /// In-memory session security activity, newest first (doc 03 §4.11).
@@ -591,6 +594,7 @@ impl Engine {
                 trusted_receive: None,
                 foreground: true,
                 trusted_receive_ips: Vec::new(),
+                last_network_ips: Vec::new(),
                 reconnect_deadline: None,
                 activity: VecDeque::new(),
                 pending_trust: None,
@@ -779,6 +783,23 @@ impl EngineInner {
             v
         };
         st.snap.peers = peers;
+
+        // Re-advertise when the local network changes so peers learn this
+        // device's new address (a Wi-Fi switch or DHCP renewal can move us). The
+        // address list is cached (~2 s), so this check is cheap and only fires
+        // on an actual change. The first observation only seeds the baseline; an
+        // active session's resume/reconnect still runs in its own grace window.
+        let current_ips = self.lan_ips();
+        if !current_ips.is_empty() && current_ips != st.last_network_ips {
+            let first_observation = st.last_network_ips.is_empty();
+            st.last_network_ips = current_ips.clone();
+            if !first_observation && self.cfg.discovery {
+                drop(st);
+                self.sync_advert();
+                self.activity_push("session", "Local network changed; re-advertising.");
+                return;
+            }
+        }
 
         // Trusted-receive arming window countdown + auto-disarm.
         if st.snap.trusted_receive.armed {
