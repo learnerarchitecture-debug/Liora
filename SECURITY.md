@@ -37,11 +37,14 @@ before publishing details.
 - **Network policy**: Android disallows cleartext traffic app-wide via
   `network_security_config.xml`; the desktop installer optionally adds an
   inbound Windows Firewall rule scoped to the installed executable.
-- **Updates**: strictly user-initiated (Settings → Updates). The only network
-  destination is `https://api.github.com/repos/learnerarchitecture-debug/Liora/releases/latest`
+- **Updates**: one *foreground* check to GitHub when the app opens (plus the
+  explicit Settings → Updates action); no background or periodic checks. The
+  only network destination is
+  `https://api.github.com/repos/learnerarchitecture-debug/Liora/releases/latest`
   and its HTTPS asset redirects. Downloads are **fail-closed**: the release
   asset must publish a `sha256:` digest and the downloaded bytes must match it
-  before anything is saved or launched.
+  before anything is saved or launched. Installing always takes a user tap
+  (Android installer / Windows installer).
 - **Signing**: release APKs are signed with the project's Android release key
   (APK Signature Scheme v2+v3); Windows exe/installer Authenticode signing is
   done locally with `ci/sign-windows.ps1`. The current Windows certificate is

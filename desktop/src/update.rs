@@ -1,11 +1,12 @@
-//! User-initiated update checks against the project's public GitHub Releases.
+//! Update checks against the project's public GitHub Releases.
 //!
-//! Liora stays offline unless the user explicitly presses "Check for updates".
-//! A check sends one plain HTTPS GET for
+//! Liora makes one foreground check when it opens (and again only when the
+//! user explicitly presses "Check for updates"); a newer release shows an
+//! "Update available" card on Home. A check sends one plain HTTPS GET for
 //! `repos/learnerarchitecture-debug/Liora/releases/latest` with a
 //! `Liora/<version>` User-Agent (required by the GitHub API); there are no
 //! identifiers, cookies, accounts, background timers or telemetry. Nothing is
-//! downloaded until the user presses "Download & install update".
+//! downloaded until the user presses "Download & install".
 //!
 //! Update integrity is fail-closed: GitHub publishes a `sha256:` digest for
 //! every release asset, and the installer is only written to disk (and only
@@ -173,10 +174,15 @@ pub enum UpdateStatus {
     },
 }
 
-/// Owns the update state shown in Settings and the worker channel.
+/// Owns the update state shown on Home and in Settings plus the worker channel.
 pub struct UpdateController {
     pub status: UpdateStatus,
     rx: Option<Receiver<UpdateEvent>>,
+    /// True while a silent foreground-launch check is running; its failure is
+    /// swallowed back to `Idle` instead of surfacing an error.
+    silent_failure: bool,
+    /// Version the user dismissed from the Home "Update available" card.
+    dismissed_version: Option<String>,
 }
 
 impl Default for UpdateController {
@@ -190,7 +196,19 @@ impl UpdateController {
         Self {
             status: UpdateStatus::Idle,
             rx: None,
+            silent_failure: false,
+            dismissed_version: None,
         }
+    }
+
+    /// True when the user hid the Home card for this release version.
+    pub fn is_dismissed(&self, version: &str) -> bool {
+        self.dismissed_version.as_deref() == Some(version)
+    }
+
+    /// Hide the Home "Update available" card for this release version.
+    pub fn dismiss_home(&mut self, version: &str) {
+        self.dismissed_version = Some(version.to_string());
     }
 
     pub fn is_busy(&self) -> bool {
@@ -235,6 +253,14 @@ impl UpdateController {
                     }
                 }
                 UpdateEvent::Status(status) => {
+                    let status =
+                        if self.silent_failure && matches!(status, UpdateStatus::Failed { .. }) {
+                            self.silent_failure = false;
+                            UpdateStatus::Idle
+                        } else {
+                            self.silent_failure = false;
+                            status
+                        };
                     if let UpdateStatus::Downloaded { release, path, .. } = status {
                         match launch_installer(&path) {
                             Ok(()) => {
@@ -263,6 +289,21 @@ impl UpdateController {
 
     /// Explicitly ask GitHub for the latest release. Runs on a worker thread.
     pub fn check(&mut self, ctx: &egui::Context, current_version: &str) {
+        self.silent_failure = false;
+        self.start_check(ctx, current_version);
+    }
+
+    /// One silent foreground-launch check: a newer release surfaces the Home
+    /// "Update available" card, while any failure stays invisible (Idle).
+    pub fn check_silent(&mut self, ctx: &egui::Context, current_version: &str) {
+        if self.is_busy() {
+            return;
+        }
+        self.silent_failure = true;
+        self.start_check(ctx, current_version);
+    }
+
+    fn start_check(&mut self, ctx: &egui::Context, current_version: &str) {
         if self.is_busy() {
             return;
         }

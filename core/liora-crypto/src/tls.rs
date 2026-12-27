@@ -326,9 +326,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::thread;
 
-    fn handshake_pair(
-        pin: Option<[u8; SPKI_HASH_LEN]>,
-    ) -> Result<
+    type HandshakePairResult = Result<
         (
             [u8; EXPORTER_LEN],
             [u8; EXPORTER_LEN],
@@ -336,7 +334,9 @@ mod tests {
             [u8; SPKI_HASH_LEN],
         ),
         TlsError,
-    > {
+    >;
+
+    fn handshake_pair(pin: Option<[u8; SPKI_HASH_LEN]>) -> HandshakePairResult {
         let cert = generate_ephemeral_cert()?;
         let cert_hash = cert.spki_sha256;
         let server_cfg = server_config(&cert, ALPN_CTRL)?;

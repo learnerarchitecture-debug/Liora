@@ -123,6 +123,8 @@ pub struct LioraApp {
     pub focus_code: bool,
     pub last_phase: String,
     pub update: update::UpdateController,
+    /// True once the single foreground-launch update check has been started.
+    launch_update_checked: bool,
     /// Desktop UI preferences (auto-open folder, launch at login), persisted
     /// in the app data folder. All opt-in and off by default.
     pub prefs: prefs::UiPrefs,
@@ -175,6 +177,7 @@ impl LioraApp {
             focus_code: false,
             last_phase,
             update: update::UpdateController::new(),
+            launch_update_checked: false,
             ui_language: if prefs.language.trim().is_empty() {
                 "en".to_string()
             } else {
@@ -1166,6 +1169,12 @@ impl LioraApp {
 
 impl eframe::App for LioraApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.launch_update_checked {
+            self.launch_update_checked = true;
+            // Foreground-only launch check: a newer release shows the Home
+            // "Update available" card; failures stay silent.
+            self.update.check_silent(ctx, VERSION);
+        }
         self.poll(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw

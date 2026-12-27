@@ -1325,7 +1325,9 @@ fn default_message(phase: &str) -> &'static str {
 
 fn phrase_card(ui: &mut Ui, phrase: &str, fingerprint: Option<&str>) {
     let phrase = ui::clean_text(phrase.trim());
-    let fingerprint = fingerprint.map(|f| ui::clean_text(f.trim())).filter(|f| !f.is_empty());
+    let fingerprint = fingerprint
+        .map(|f| ui::clean_text(f.trim()))
+        .filter(|f| !f.is_empty());
     egui::Frame::NONE
         .fill(ui::tint(ION, 18))
         .stroke(Stroke::new(1.0, ui::tint(ION, 90)))

@@ -94,7 +94,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
                           _FactRow(label: 'Identity', value: 'Ed25519 + ML-DSA-65'),
                           _FactRow(label: 'Pairing', value: 'Single-use · 30 s expiry'),
                           _FactRow(label: 'Cloud dependency', value: 'None'),
-                          _FactRow(label: 'Telemetry / updates', value: 'None · manual only'),
+                          _FactRow(label: 'Telemetry', value: 'None · no background checks'),
                         ],
                       ),
                     ),
@@ -113,6 +113,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
                             label: 'Protocol',
                             value: 'liora/${sec.protocolVersion > 0 ? sec.protocolVersion : 1}',
                           ),
+                          _KvRow(label: 'Transfer engine', value: 'Beam'),
                           _KvRow(label: 'Trusted devices', value: '${sec.trustedCount}'),
                           _KvRow(label: 'Trusted-only mode', value: sec.trustedOnly ? 'On' : 'Off'),
                           _KvRow(

@@ -345,7 +345,8 @@ pub fn host_handshake(
     let mut offer_id: [u8; 16] = [0u8; 16];
     let mut qr_secret: Option<[u8; 32]> = None;
     let mut code_str = String::new();
-    let mut offer_role: u8 = ROLE_HOST_RECEIVER;
+    // Every branch of the offer resolution below assigns a role exactly once.
+    let offer_role: u8;
     let mut real_offer = false;
     {
         let slot_guard = slot.lock().expect("offer slot mutex");
@@ -607,13 +608,6 @@ fn connect_tls(
     }
     *observed = tls::observed_spki(&obs);
     Ok(tls_conn)
-}
-
-fn tcp_connect(ip: Ipv4Addr, port: u16, allow_loopback: bool) -> Result<TlsConn, String> {
-    let mut observed = None;
-    let pin = None;
-    let conn = connect_tls(ip, port, pin, &mut observed, allow_loopback)?;
-    Ok(conn)
 }
 
 fn connect_pinned(

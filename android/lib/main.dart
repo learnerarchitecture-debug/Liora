@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'engine/app_update_controller.dart';
 import 'engine/engine_controller.dart';
 import 'engine/engine_scope.dart';
 import 'l10n/gen/app_localizations.dart';
@@ -51,6 +52,10 @@ class _LioraAppState extends State<LioraApp> with WidgetsBindingObserver {
   bool _reducedMotion = false;
   String _language = 'en';
 
+  /// Launch-time update check + home-screen badge state. Created once per app
+  /// run; the silent check is kicked off after the first frame.
+  final AppUpdateController _updateController = AppUpdateController();
+
   EngineController get _controller => widget.controller;
 
   @override
@@ -58,12 +63,18 @@ class _LioraAppState extends State<LioraApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_onControllerChanged);
+    // Silent, foreground-only update check so the home badge can surface a newer
+    // release. A failed check is invisible (see AppUpdateController).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateController.checkForUpdate(silent: true);
+    });
   }
 
   @override
   void dispose() {
     _controller.removeListener(_onControllerChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _updateController.dispose();
     super.dispose();
   }
 
@@ -131,7 +142,10 @@ class _LioraAppState extends State<LioraApp> with WidgetsBindingObserver {
             child: child ?? const SizedBox.shrink(),
           );
         },
-        home: const _ShareGate(child: HomeScreen()),
+        home: UpdateScope(
+          controller: _updateController,
+          child: const _ShareGate(child: HomeScreen()),
+        ),
       ),
     );
   }

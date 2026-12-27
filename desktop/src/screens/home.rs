@@ -5,16 +5,18 @@ use eframe::egui::{
     StrokeKind, Ui, vec2,
 };
 
-use crate::app::{LioraApp, Screen};
+use crate::app::{LioraApp, Screen, VERSION};
 use crate::screens::active_session_strip;
 use crate::theme::*;
 use crate::ui::{self, Icon};
+use crate::update::{ReleaseAsset, ReleaseInfo, UpdateStatus};
 
 pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             active_session_strip(app, ui);
+            update_card(app, ui);
 
             // ---- Hero + primary actions ---------------------------------
             egui::Frame::NONE
@@ -271,6 +273,200 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
             });
             ui.add_space(8.0);
         });
+}
+
+/// Home "Update available" card: shows the new version, release title and
+/// notes, with a one-tap download (SHA-256 verified) that launches the
+/// installer. Only visible after a check found a newer, non-dismissed release.
+fn update_card(app: &mut LioraApp, ui: &mut Ui) {
+    enum CardState {
+        Available {
+            release: ReleaseInfo,
+            asset: Option<ReleaseAsset>,
+        },
+        Downloading {
+            release: ReleaseInfo,
+            received: u64,
+            total: Option<u64>,
+        },
+    }
+
+    let state = match &app.update.status {
+        UpdateStatus::Available { release, asset }
+            if !app.update.is_dismissed(&release.version) =>
+        {
+            CardState::Available {
+                release: release.clone(),
+                asset: asset.clone(),
+            }
+        }
+        UpdateStatus::Downloading {
+            release,
+            received,
+            total,
+            ..
+        } if !app.update.is_dismissed(&release.version) => CardState::Downloading {
+            release: release.clone(),
+            received: *received,
+            total: *total,
+        },
+        _ => return,
+    };
+
+    let ctx = ui.ctx().clone();
+    let mut dismiss: Option<String> = None;
+    let mut start_download = false;
+    let mut open_release: Option<String> = None;
+    let mut open_settings = false;
+
+    ui::card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        match &state {
+            CardState::Available { release, asset } => {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Update available")
+                            .font(heading(18.0))
+                            .color(ION),
+                    );
+                    ui::badge(ui, &format!("v{}", release.version), ION);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button(ui, "Dismiss", ui::ButtonKind::Ghost) {
+                            dismiss = Some(release.version.clone());
+                        }
+                    });
+                });
+                ui.add_space(2.0);
+                let title = if release.name.trim().is_empty() {
+                    format!("Liora v{}", release.version)
+                } else {
+                    ui::short_text(&release.name, 72)
+                };
+                ui.label(RichText::new(title).font(strong(15.0)).color(TEXT));
+                ui.label(
+                    RichText::new(format!(
+                        "You're on v{VERSION}. Nothing is downloaded unless you choose to install it."
+                    ))
+                    .font(body(12.5))
+                    .color(TEXT_SECONDARY),
+                );
+                if !release.notes.trim().is_empty() {
+                    ui.add_space(6.0);
+                    ui::soft_card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .max_height(96.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(ui::clean_text(&release.notes))
+                                            .font(body(12.5))
+                                            .color(TEXT_SECONDARY),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                    });
+                }
+                ui.add_space(8.0);
+                let digest_ok = asset.as_ref().and_then(|a| a.digest_hex()).is_some();
+                if asset.is_some() && digest_ok {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui::button(ui, "Download & install", ui::ButtonKind::Primary) {
+                            start_download = true;
+                        }
+                        if ui::button(ui, "Details", ui::ButtonKind::Secondary) {
+                            open_settings = true;
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "The download is verified against the release's SHA-256 digest before the installer is launched.",
+                        )
+                        .font(body(12.0))
+                        .color(ION),
+                    );
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui::button(ui, "Open release page", ui::ButtonKind::Secondary) {
+                            open_release = Some(release.html_url.clone());
+                        }
+                        if asset.is_some() {
+                            ui.label(
+                                RichText::new(
+                                    "This release doesn't publish a SHA-256 digest for the installer, so Liora won't download it automatically.",
+                                )
+                                .font(body(12.0))
+                                .color(SOLAR),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(
+                                    "In-app updates aren't available for this platform yet — download the package from the release page.",
+                                )
+                                .font(body(12.0))
+                                .color(TEXT_DIM),
+                            );
+                        }
+                    });
+                }
+            }
+            CardState::Downloading {
+                release,
+                received,
+                total,
+            } => {
+                ui.label(
+                    RichText::new(format!("Downloading Liora v{}…", release.version))
+                        .font(heading(17.0))
+                        .color(ION),
+                );
+                ui.add_space(6.0);
+                let fraction = match total {
+                    Some(t) if *t > 0 => (*received as f32 / *t as f32).clamp(0.0, 1.0),
+                    _ => 0.0,
+                };
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .show_percentage()
+                        .animate(true),
+                );
+                ui.add_space(4.0);
+                let detail = match total {
+                    Some(t) if *t > 0 => {
+                        format!(
+                            "{} of {}",
+                            ui::format_bytes(*received),
+                            ui::format_bytes(*t)
+                        )
+                    }
+                    _ => format!("{} downloaded", ui::format_bytes(*received)),
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "The installer opens automatically once the SHA-256 check passes — {detail}."
+                    ))
+                    .font(body(12.0))
+                    .color(TEXT_DIM),
+                );
+            }
+        }
+    });
+    ui.add_space(12.0);
+
+    if let Some(version) = dismiss {
+        app.update.dismiss_home(&version);
+    }
+    if start_download {
+        app.update.download_and_install(&ctx, VERSION);
+    }
+    if let Some(url) = open_release {
+        app.update.open_url(&url);
+    }
+    if open_settings {
+        app.go(Screen::Settings);
+    }
 }
 
 /// Large clickable action tile with icon badge, title, description and arrow.

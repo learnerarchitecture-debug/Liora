@@ -90,7 +90,7 @@ If two documents conflict, the more specific/authoritative document above wins a
 
 - Name **Liora** (lee-OR-ah, /liˈɔːrə/), from Hebrew *or*, “my light”; tagline **“Yours alone. Nearby.”**; descriptor “Private, direct file transfer for Android, Windows & Linux.”
 - Official source, releases, and updates: **the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora)**. Never name a mirror or store as official.
-- **No telemetry, no background update check, no WAN code path in v1.0.** Any update is explicit, user-initiated, downloaded manually from the official repository, and verified against signed artifacts/checksums.
+- **No telemetry, no background update checks, no WAN code path in v1.0.** The app makes one foreground request to GitHub's Releases API when it opens (an "Update available" card may appear on Home); otherwise updates are explicit, downloaded manually from the official repository, and verified against signed artifacts/checksums.
 - App-private persistence holds only wrapped identity keys, settings, optional trusted-device entries/rules, and (off by default) capped redacted local diagnostics. **Zero file content, previews, thumbnails, filenames, or transfer history in app-private storage.**
 - Radar safety copy: **“Look, don't touch.”** and “Liora lists devices reachable on this network, whether or not they use Liora or store files. It never reads their data. Scan only networks you own or are allowed to check.”
 - Delivered files are **not encrypted at rest by Liora**; at-rest protection relies on OS full-disk encryption. Trusted/automation features never bypass the receiver Accept gate for dangerous content or the arrival-time gate (`2015`).

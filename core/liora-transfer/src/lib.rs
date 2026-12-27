@@ -352,11 +352,11 @@ mod tests {
         std::fs::write(d.join("sub").join("empty.bin"), b"").unwrap();
         std::fs::write(d.join("sub").join("big.dat"), vec![7u8; 10]).unwrap();
 
-        let m = build_from_paths(&[d.clone()]).unwrap();
+        let m = build_from_paths(std::slice::from_ref(&d)).unwrap();
         assert_eq!(m.begin.total_files, 4);
         assert_eq!(m.begin.total_dirs, 2); // root dir + sub
         assert_eq!(m.begin.total_entries, 6);
-        assert_eq!(m.begin.total_bytes, 6 + 11 + 0 + 10);
+        assert_eq!(m.begin.total_bytes, 6 + 11 + 10);
         assert_eq!(m.entries[0].kind, 2);
         assert!(
             m.entries

@@ -215,8 +215,6 @@ pub fn classify_extension(name: &str) -> (Option<Category>, u32, &'static str) {
                 "msi" | "msp" | "msix" | "appx" | "apk" | "aab" | "deb" | "rpm" | "pkg"
             ) {
                 FLAG_DANGEROUS_INSTALLER
-            } else if e == "jar" {
-                FLAG_DANGEROUS_EXECUTABLE
             } else {
                 FLAG_DANGEROUS_EXECUTABLE
             };
@@ -353,7 +351,7 @@ pub fn sniff(head: &[u8]) -> Option<(Category, u32, &'static str)> {
         return Some((Category::Images, 0, "image/tiff"));
     }
     if contains_at(head, 4, b"ftyp") {
-        let brand = &head.get(8..12).unwrap_or(b"");
+        let brand = head.get(8..12).unwrap_or(b"");
         if [b"heic".as_slice(), b"heix", b"hevc", b"hevx"].contains(&brand) {
             return Some((Category::Images, 0, "image/heic"));
         }

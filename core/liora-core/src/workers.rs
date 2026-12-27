@@ -364,7 +364,7 @@ impl SenderCtx {
             let entry_index = self.file_entry[ord];
             let pc = st.file_part_counts[ord];
             let size = self.manifest.files[ord].size;
-            let mut mark_part = |st: &mut SenderShared, p: u64| {
+            let mark_part = |st: &mut SenderShared, p: u64| {
                 if let Some(&idx) = self.job_index.get(&(entry_index, p)) {
                     if idx < n && !st.acked[idx] {
                         st.acked[idx] = true;
@@ -984,13 +984,12 @@ impl ReceiverShared {
         map.clear();
         let mut seen: HashSet<[u8; 16]> = HashSet::new();
         for _ in 0..8 {
-            let mut tid = [0u8; 16];
-            loop {
-                tid = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
-                if seen.insert(tid) {
-                    break;
+            let tid = loop {
+                let next = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
+                if seen.insert(next) {
+                    break next;
                 }
-            }
+            };
             let secret = liora_crypto::rng::bytes::<32>().map_err(|e| e.to_string())?;
             map.insert(
                 tid,

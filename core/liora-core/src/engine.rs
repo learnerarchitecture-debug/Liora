@@ -243,14 +243,17 @@ struct SessionRuntime {
     session_id: [u8; 16],
     #[allow(dead_code)]
     is_sender: bool,
+    #[allow(dead_code)]
     thread: Option<JoinHandle<()>>,
 }
 
 /// Armed trusted-receive listener runtime (doc 06 §6.4).
 struct TrustedReceiveRuntime {
     deadline: Instant,
+    #[allow(dead_code)]
     port: u16,
     stop: Arc<AtomicBool>,
+    #[allow(dead_code)]
     thread: Option<JoinHandle<()>>,
 }
 
@@ -2980,7 +2983,6 @@ fn sender_try_resume(
     inner.reconnect_deadline_set(resume_window());
     let deadline = Instant::now() + resume_window();
     let ctxv = resume_context(&session_id);
-    let mut last_err = String::from("no reachable data address");
     while Instant::now() < deadline {
         // Connect to the receiver's data listener using the resume control ALPN.
         match workers::connect_control_resume(
@@ -2992,8 +2994,7 @@ fn sender_try_resume(
             Ok(mut tls) => {
                 let exporter_r = match tls.export(EXPORTER_LABEL_BIND, &ctxv) {
                     Ok(e) => e,
-                    Err(e) => {
-                        last_err = e.to_string();
+                    Err(_) => {
                         std::thread::sleep(Duration::from_millis(200));
                         continue;
                     }
@@ -3078,8 +3079,7 @@ fn sender_try_resume(
                 // No valid ack; retry the whole resume.
                 std::thread::sleep(Duration::from_millis(200));
             }
-            Err(e) => {
-                last_err = e;
+            Err(_) => {
                 std::thread::sleep(Duration::from_millis(250));
             }
         }
@@ -4005,6 +4005,9 @@ fn receiver_session(
                     }
                 }
                 inner.reconnect_deadline_set(resume_grace());
+                // The loop only leaves via `break` after `resumed = true` (or
+                // returns early); the initializer is kept for clarity.
+                #[allow(unused_assignments)]
                 let mut resumed = false;
                 loop {
                     // User commands during the grace window.
@@ -4435,13 +4438,12 @@ fn build_receiver_context(
     let mut tickets_map: HashMap<[u8; 16], TicketState> = HashMap::new();
     let mut seen: HashSet<[u8; 16]> = HashSet::new();
     for _ in 0..DATA_TICKETS {
-        let mut tid = [0u8; 16];
-        loop {
-            tid = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
-            if seen.insert(tid) {
-                break;
+        let tid = loop {
+            let next = liora_crypto::rng::bytes::<16>().map_err(|e| e.to_string())?;
+            if seen.insert(next) {
+                break next;
             }
-        }
+        };
         let secret = liora_crypto::rng::bytes::<32>().map_err(|e| e.to_string())?;
         tickets_map.insert(
             tid,

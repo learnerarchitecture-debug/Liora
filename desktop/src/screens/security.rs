@@ -46,7 +46,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 ui.add_space(4.0);
                 fact(ui, "Cloud dependency", "None");
                 ui.add_space(4.0);
-                fact(ui, "Telemetry / updates", "None · manual only");
+                fact(ui, "Telemetry", "None · no background checks");
             });
             ui.add_space(14.0);
 
@@ -61,6 +61,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                     "Protocol",
                     &format!("liora/{}", sec.protocol_version),
                 );
+                ui::kv_row(ui, "Transfer engine", "Beam");
                 ui::kv_row(ui, "Trusted devices", &sec.trusted_count.to_string());
                 ui::kv_row(
                     ui,

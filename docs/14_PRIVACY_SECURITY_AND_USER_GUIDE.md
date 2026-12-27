@@ -18,7 +18,7 @@ This document combines the three user-facing references that ship with Liora (an
 - **§4 Security Policy** — supported versions, vulnerability reporting, safe harbor, verification, and incident response.
 - **§5 Credits, Licensing, and Legal Notices.**
 
-Liora is developed and maintained by **Ayush Gupta**. Official source code, releases, checksums, SBOMs, and security advisories are published only in the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora). The app works fully offline, has no account or cloud service, and performs **no background update check or telemetry**. An explicit **Check for updates** action in Settings contacts only the public GitHub Releases API when the user taps it.
+Liora is developed and maintained by **Ayush Gupta**. Official source code, releases, checksums, SBOMs, and security advisories are published only in the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora). The app works fully offline, has no account or cloud service, and performs **no background update check or telemetry**. Liora makes one *foreground* request to GitHub's Releases API when it opens (if a newer release exists, an "Update available" card appears on Home); a **Check for updates** action in Settings repeats the check on demand. Both contact only the public GitHub Releases API.
 
 > **Draft notice:** Items marked “to be published before first public release” (repository URL, security mailbox, signing fingerprints) are filled in before any public binary is published; placeholders are not acceptable in a public release.
 
@@ -49,7 +49,7 @@ Both devices must be on the same local network (same Wi-Fi/hotspot or wired LAN)
 
 ### 2.3 Installing Liora
 
-**Official source only:** download installers/APKs only from the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora). Releases are signed and accompanied by `SHA256SUMS`; verify them as described in §4.4. Liora never updates itself in the background; it only contacts the repository when you explicitly use **Check for updates** in Settings.
+**Official source only:** download installers/APKs only from the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora). Releases are signed and accompanied by `SHA256SUMS`; verify them as described in §4.4. Liora never updates itself in the background; it contacts the repository at most once when the app opens in the foreground, plus whenever you explicitly use **Check for updates** in Settings.
 
 - **Android (direct APK):** open the downloaded `Liora-<version>-…apk`, allow installation from that source when Android prompts, and install. If you previously installed a build signed by a different key, Android will refuse to update it; uninstall the old build first (delivered files stay in your public folders). Pick the APK for your device ABI (`arm64-v8a` for most modern phones) or the universal APK.
 - **Windows (Setup):** run `Liora-Setup-<version>-x64.exe` and follow the installer. Windows SmartScreen may warn until the signing certificate builds reputation; choose “More info” to check the publisher and signature before running. The installer offers an optional firewall rule scoped to `Liora.exe`, inbound, **Private networks only**. It does not change your network profile or open Public-profile ports. A portable ZIP (same signed `Liora.exe`, no installer/firewall rule) may be published as an alternative.
@@ -179,7 +179,7 @@ How Radar works:
 
 ### 2.10 Updates and the official source
 
-- Liora has **no auto-update and no background network access**. To update in-app, open **Settings → Updates → Check for updates**. Only when you tap it does Liora ask GitHub for the latest release metadata; nothing is downloaded until you tap **Download & install**. The installer/APK must be signed by the same key as your installed copy.
+- Liora has **no auto-update and no background network access**. Opening the app triggers a single foreground check of GitHub's Releases API; if a newer version exists, an "Update available" card appears on Home. To update in-app, tap **Download & install** on that card (or open **Settings → Updates → Check for updates**). Nothing is downloaded until you tap; nothing is installed without your confirmation. The installer/APK must be signed by the same key as your installed copy.
 - To update manually instead, visit the project's public GitHub repository (https://github.com/learnerarchitecture-debug/Liora), read release notes, download the signed artifact, verify it (§4.4), and install it. Installing over an existing same-signer version keeps your settings, keys, and trusted devices.
 - Only the public GitHub repository is official. Ignore APKs/installers from other sites, mirrors, or chat messages. If a release has a security advisory, the repository advisory and release notes explain which versions are affected and how to update.
 - Uninstalling: Android/Windows/Linux normal uninstall removes the app and integration; delivered files remain in your public folders. Android app data is not backed up; Windows/Linux app settings/trust may remain unless you reset or remove app data.

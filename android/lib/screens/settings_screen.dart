@@ -755,7 +755,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 24),
 
                     // ---- Updates -----------------------------------------------
-                    const SectionHeader(title: 'Updates', subtitle: 'Checks GitHub only when you tap'),
+                    const SectionHeader(title: 'Updates', subtitle: 'Once when Liora opens, or when you ask'),
                     const SizedBox(height: 12),
                     LioraCard(
                       padding: const EdgeInsets.all(16),
@@ -769,7 +769,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  'Liora stays offline and never checks in the background. When you ask, it contacts only the official GitHub repository — no account, no identifiers, no telemetry.',
+                                  'Liora checks GitHub once when it opens in the foreground, and whenever you ask — never in the background. It contacts only the official GitHub repository — no account, no identifiers, no telemetry.',
                                   style: LioraText.caption.copyWith(color: LioraColors.textSecondary, height: 1.45),
                                 ),
                               ),

@@ -783,7 +783,7 @@ fn run_loop(
                 a.id = random_discovery_id();
             }
         }
-        if last_query.map_or(true, |t| now.duration_since(t) >= QUERY_INTERVAL) {
+        if last_query.is_none_or(|t| now.duration_since(t) >= QUERY_INTERVAL) {
             last_query = Some(now);
             let nonce = random_nonce();
             sent_nonces.push_back(nonce);

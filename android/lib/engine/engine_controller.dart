@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -184,7 +185,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       _supportDir = await getApplicationSupportDirectory();
     } catch (error) {
-      debugPrint('Liora: app support directory unavailable: $error');
+      if (kDebugMode) debugPrint('Liora: app support directory unavailable: $error');
       _supportDir = null;
     }
     return _supportDir;
@@ -218,7 +219,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         _directDownloads = decoded['direct_downloads'] == true;
       }
     } catch (error) {
-      debugPrint('Liora: could not read preferences: $error');
+      if (kDebugMode) debugPrint('Liora: could not read preferences: $error');
     }
   }
 
@@ -237,7 +238,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         'direct_downloads': _directDownloads,
       }));
     } catch (error) {
-      debugPrint('Liora: could not save preferences: $error');
+      if (kDebugMode) debugPrint('Liora: could not save preferences: $error');
     }
   }
 
@@ -457,7 +458,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       raw = transport.snapshotJson();
     } catch (error) {
-      debugPrint('Liora: snapshot failed: $error');
+      if (kDebugMode) debugPrint('Liora: snapshot failed: $error');
       return;
     }
     if (!force && raw == _lastRaw) return;
@@ -468,7 +469,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
       if (decoded is! Map) return;
       next = LioraSnapshot.fromJson(decoded.map((k, v) => MapEntry(k.toString(), v)));
     } catch (error) {
-      debugPrint('Liora: could not decode snapshot: $error');
+      if (kDebugMode) debugPrint('Liora: could not decode snapshot: $error');
       return;
     }
     _applySnapshot(next);

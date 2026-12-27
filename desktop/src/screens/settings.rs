@@ -373,7 +373,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                     ),
                     (
                         "Verified updates",
-                        "Updates are on demand only and fail closed: the installer must match GitHub's published SHA-256 digest before it is saved or launched.",
+                        "Updates fail closed: the installer must match GitHub's published SHA-256 digest before it is saved or launched, and installing always takes a tap.",
                     ),
                     (
                         "Local-only sessions",
@@ -431,6 +431,17 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                     )
                     .wrap(),
                 );
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "The transfer engine is Beam — Liora's direct, private, end-to-end-encrypted LAN stack (wire protocol liora/1).",
+                        )
+                        .font(body(13.5))
+                        .color(TEXT_SECONDARY),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
                     ui::badge(ui, "No account", ION);
@@ -477,14 +488,14 @@ fn update_section(app: &mut LioraApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Updates").font(strong(14.5)).color(TEXT));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui::badge(ui, "On demand only", ION);
+            ui::badge(ui, "Foreground check only", ION);
         });
     });
     ui.add_space(3.0);
     ui.add(
         egui::Label::new(
             RichText::new(
-                "Liora never checks for updates on its own. When you ask, it contacts only the official GitHub repository; no identifiers, accounts or telemetry are involved.",
+                "Liora checks GitHub once when it opens in the foreground (and whenever you ask) — never in the background. It contacts only the official GitHub repository; no identifiers, accounts or telemetry are involved.",
             )
             .font(body(12.5))
             .color(TEXT_SECONDARY),

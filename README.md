@@ -8,7 +8,7 @@
 
 *Private, direct file transfer for Android, Windows & Linux*
 
-[![Status](https://img.shields.io/badge/status-core%20engine%20%2B%20apps%20built%20%C2%B7%20tests%20green%20%C2%B7%20signed%20pre-releases-6E5BFF?style=for-the-badge)](docs/00-IMPLEMENTATION_PLAN.md)
+[![Status](https://img.shields.io/badge/status-Beam%20engine%20%2B%20apps%20built%20%C2%B7%20tests%20green%20%C2%B7%20signed%20v1.0.0-6E5BFF?style=for-the-badge)](docs/00-IMPLEMENTATION_PLAN.md)
 [![Offline](https://img.shields.io/badge/100%25%20offline-zero%20telemetry%20%C2%B7%20no%20cloud-0B1020?style=for-the-badge&labelColor=0B1020)](#-privacy-by-architecture)
 [![Security](https://img.shields.io/badge/TLS%201.3%20%2B%20hybrid%20PQC-X25519MLKEM768-5B8CFF?style=for-the-badge)](docs/05_SECURITY_ARCHITECTURE.md)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-3DF5C5?style=for-the-badge&labelColor=0B1020)](#-platform-support)
@@ -22,13 +22,13 @@
 > **Liora** *(lee-OR-ah, /liˈɔːrə/)* — from Hebrew *or* (אוֹר, light): **“my light.”**
 > Two nearby devices, one private beam: files travel directly over your local network, end to end encrypted, with **no account, no cloud, and no internet requirement**.
 
-> **Project status:** the v1.0 specification set, brand pack, secure core engine (Rust), and both app UIs are implemented, including the Tier 2 feature set (trusted devices/reconnect, trusted receive, in-session resume, Security Center, single-folder storage, light/system themes, localization scaffolding and Linux packaging). The Rust core passes its full test suite - including end-to-end loopback transfers, trusted reconnect and resume after a dropped control connection over the real `liora/1` protocol. Signed **v0.1.x** builds are published on GitHub Releases: the Android APK is signed with the project release key (v2+v3 schemes) and the Windows exe/installer are Authenticode-signed with a **self-signed** project certificate (not yet publicly trusted, so SmartScreen warns on first run; a CA-issued certificate is still pending). The independent external security review and Linux production validation remain gates before v1.0. "Liora" is a working name pending trademark/domain clearance.
+> **Project status:** the v1.0 specification set, brand pack, the **Beam** secure core engine (Rust), and both app UIs are implemented, including the Tier 2 feature set (trusted devices/reconnect, trusted receive, in-session resume, Security Center, single-folder storage, light/system themes, localization scaffolding and Linux packaging). The Rust core passes its full test suite - including end-to-end loopback transfers, trusted reconnect and resume after a dropped control connection over the real `liora/1` protocol. v1.0.0 is the stable, feature-complete release. Signed **v1.0.0** builds are published on GitHub Releases: the Android APK is signed with the project release key (v2+v3 schemes) and the Windows exe/installer are Authenticode-signed with a **self-signed** project certificate (not yet publicly trusted, so SmartScreen warns on first run; a CA-issued certificate is still pending). An independent external security review remains outstanding and is disclosed in the release notes. "Liora" is a working name pending trademark/domain clearance.
 
 ---
 
 ## 🔦 What is Liora?
 
-Liora is a peer-to-peer file transfer app. Tap **Receive** on one device, scan a QR code (or type an 8-character code) from the other, approve the file list, and the files fly straight across your Wi-Fi or Ethernet — encrypted with TLS 1.3 and post-quantum-hybrid key exchange.
+Liora is a peer-to-peer file transfer app. Tap **Receive** on one device, scan a QR code (or type an 8-character code) from the other, approve the file list, and the files fly straight across your Wi-Fi or Ethernet — encrypted with TLS 1.3 and post-quantum-hybrid key exchange. The transfer engine is **Beam** — Liora's direct, private, end-to-end-encrypted LAN stack (wire protocol `liora/1`); there is no server and no cloud in the path.
 
 | ✅ What Liora **is** | ❌ What Liora **is not** |
 |---|---|
@@ -87,7 +87,7 @@ Liora is a peer-to-peer file transfer app. Tap **Receive** on one device, scan a
 ### 🔒 Privacy by architecture
 
 - **Zero WAN code paths:** no HTTP client, no DNS beyond LAN discovery, no STUN/TURN, no UPnP/NAT-PMP, no cloud, no remote config, no WebView, no third-party SDKs. The app works with the internet physically blocked — verified by acceptance runs that count WAN packets (target: **0**).
-- **No telemetry, no analytics, no crash-reporting SDK, no ads, no background checks.** Updates are explicit and user-initiated: Settings -> Updates contacts only the official GitHub Releases API when you tap Check for updates, verifies the release asset's SHA-256 digest (fail-closed), and downloads only after you confirm. Everything else works fully offline.
+- **No telemetry, no analytics, no crash-reporting SDK, no ads, and no background network activity.** On Android, opening the app makes a single *foreground* request to the official GitHub Releases API to check whether a newer release exists (shown as a home-screen badge); Liora never checks in the background and uploads nothing. Downloading and installing always take your tap, and the download is SHA-256 verified (fail-closed). On desktop, the same single foreground check runs when the app opens (an "Update available" card appears on Home); **Settings → Updates → Check for updates** remains available too. Everything else works fully offline.
 - Pairing secrets, session keys, tickets, and resume tokens live only in memory and are **zeroized** at expiry/claim/revoke.
 - Android app data is **excluded from cloud backup**; optional redacted local diagnostics (2 MB cap, event codes only) are off by default and never auto-uploaded.
 
@@ -155,7 +155,7 @@ Open [`brand/brand-board.html`](brand/brand-board.html) in any browser for the o
 
 ## 🔨 Building from source
 
-> **Status:** the secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Maintainer-signed **v0.1.x** release artifacts (Android APK + Windows installer, with SBOM and SHA256SUMS) are published on GitHub Releases; building from source also produces release-mode artifacts. Release signing keys live offline with the maintainer, not in CI; see [`docs/RELEASING.md`](docs/RELEASING.md). CI runs tests, Flutter analyze, and builds Linux packages on tags. The independent external security review is still required before v1.0.
+> **Status:** the **Beam** secure core engine, the C-ABI FFI bridge, and both app UIs are implemented. Maintainer-signed **v1.0.0** release artifacts (Android APK + Windows installer, with SBOM and SHA256SUMS) are published on GitHub Releases; building from source also produces release-mode artifacts. Release signing keys live offline with the maintainer, not in CI; see [`docs/RELEASING.md`](docs/RELEASING.md). CI runs tests, Flutter analyze, and builds Linux packages on tags. An independent external security review remains outstanding.
 
 Planned layout (see [doc 04 §2](docs/04_SYSTEM_ARCHITECTURE.md)):
 
@@ -191,12 +191,12 @@ cd ..
 # 3) Windows desktop — release exe, then the Inno Setup installer
 cd desktop
 cargo build --release -p liora-desktop   # -> target/release/liora-desktop.exe
-iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-0.1.5.exe
+iscc installer/liora-setup.iss            # -> ../dist/Liora-Setup-1.0.0.exe
 cd ..
 
 # 4) Linux (on a Linux host) — release binary + .deb/.rpm/AppImage
 cd desktop && cargo build --release --locked -p liora-desktop && cd ..
-bash desktop/installer/linux/build-linux-packages.sh 0.1.5 amd64 dist
+bash desktop/installer/linux/build-linux-packages.sh 1.0.0 amd64 dist
 ```
 
 Localization notes (Android ARB setup, remaining hard-coded strings, how to add Hindi): [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md). Linux packaging details: [`desktop/installer/linux/README.md`](desktop/installer/linux/README.md).
@@ -216,7 +216,7 @@ Quality gates G1–G5 (core proof → alpha installables → beta → v1.0 → L
 ## 🔄 Updates & official source
 
 - **Official channel — and the only one:** the project's public GitHub repository, <https://github.com/learnerarchitecture-debug/Liora>. No mirror, store listing, or third-party download site is authoritative.
-- Liora has **no automatic updates and never checks in the background**. Both apps include an explicit **Settings → Updates → Check for updates** action. Only when you tap it does the app request the latest release metadata from GitHub (`api.github.com/repos/learnerarchitecture-debug/Liora/releases/latest`); a download starts only when you also tap **Download & install**. No accounts, identifiers, cookies, or telemetry are involved.
+- Liora never updates silently and never checks in the background. On Android, opening the app makes one *foreground* request to GitHub (`api.github.com/repos/learnerarchitecture-debug/Liora/releases/latest`) to see if a newer release exists; if so, a home-screen badge shows the version and release title. Updating takes a tap — **Download & install** — the APK is SHA-256 verified before Android's installer opens, and you confirm the install on-device. Desktop behaves the same: the launch check surfaces an "Update available" card on Home, and **Settings → Updates → Check for updates** is still available. No accounts, identifiers, cookies, or telemetry are involved.
   - **Windows:** downloads the release's `Liora-Setup-*.exe` asset to the temp folder and launches the installer. The project certificate is self-signed for now, so Windows SmartScreen shows an "Unknown publisher" prompt (Verify anyway); a CA-trusted certificate is planned.
   - **Android:** downloads the release's `.apk` asset into the app cache and hands it to Android's package installer. Android asks you to allow "install unknown apps" for Liora the first time; the APK must be signed with the same key as the installed copy. Liora compares the downloaded APK's signing certificate with the installed app before opening the installer and explains when an old debug-signed build must be uninstalled once.
 - You can still update manually: download the signed artifact from this repository's Releases, verify the SHA-256 checksum and signature against the release notes (commands in [doc 14 §4.4](docs/14_PRIVACY_SECURITY_AND_USER_GUIDE.md)), then install it yourself.

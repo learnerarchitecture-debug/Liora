@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../engine/app_update_controller.dart';
 import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
 import '../engine/models.dart';
+import '../platform/app_update.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
@@ -66,6 +68,7 @@ class HomeScreen extends StatelessWidget {
                           const SizedBox(height: 20),
                           EngineBanner(controller: engine),
                         ],
+                        const _UpdateBadge(),
                         if (!snapshot.isIdle) ...<Widget>[
                           const SizedBox(height: 20),
                           _ActiveSessionCard(snapshot: snapshot),
@@ -683,6 +686,205 @@ class _RadarEntry extends StatelessWidget {
           const SizedBox(width: 8),
           Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
         ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Update available - home badge + one-tap download/install sheet
+// ---------------------------------------------------------------------------
+
+/// Home badge shown when the launch check finds a newer release. Rebuilds only
+/// itself as the [AppUpdateController] notifies; invisible otherwise.
+class _UpdateBadge extends StatelessWidget {
+  const _UpdateBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = UpdateScope.of(context);
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final release = controller.release;
+        if (!controller.hasUpdate || release == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 20),
+          child: _UpdateCard(controller: controller, release: release),
+        );
+      },
+    );
+  }
+}
+
+class _UpdateCard extends StatelessWidget {
+  const _UpdateCard({required this.controller, required this.release});
+
+  final AppUpdateController controller;
+  final UpdateRelease release;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = release.title.trim().isEmpty
+        ? 'Liora ${release.version} is available'
+        : 'Liora ${release.version} - ${release.title}';
+    return LioraCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+      color: LioraColors.ion400.withValues(alpha: 0.10),
+      borderColor: LioraColors.ion400.withValues(alpha: 0.32),
+      onTap: () => showUpdateSheet(context, controller),
+      child: Row(
+        children: <Widget>[
+          const FileGlyph(icon: Icons.system_update_alt_rounded, color: LioraColors.ion400, size: 40),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('Update available',
+                    style: LioraText.label.copyWith(fontSize: 14.5, color: LioraColors.ion300)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style: LioraText.body.copyWith(color: LioraColors.textPrimary),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Later',
+            icon: const Icon(Icons.close_rounded, size: 20),
+            color: LioraColors.textSecondary,
+            onPressed: controller.dismiss,
+          ),
+          Icon(Icons.chevron_right_rounded, color: LioraColors.textSecondary),
+        ],
+      ),
+    );
+  }
+}
+
+/// Opens the release-details sheet with the one-tap download + install action.
+void showUpdateSheet(BuildContext context, AppUpdateController controller) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) => _UpdateSheet(controller: controller),
+  );
+}
+
+class _UpdateSheet extends StatelessWidget {
+  const _UpdateSheet({required this.controller});
+
+  final AppUpdateController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: LioraColors.ink950,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+      child: SafeArea(
+        child: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            final release = controller.release;
+            final downloading = controller.isDownloading;
+            final ready = controller.phase == AppUpdatePhase.readyToInstall;
+            final busy = downloading || ready;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const FileGlyph(icon: Icons.system_update_alt_rounded, color: LioraColors.ion400, size: 40),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text('Update available',
+                              style: LioraText.caption.copyWith(color: LioraColors.ion300)),
+                          Text(
+                            release == null ? 'New release' : 'Liora ${release.version}',
+                            style: LioraText.h3.copyWith(fontSize: 20),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: busy ? null : () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (release != null && release.notes.trim().isNotEmpty) ...<Widget>[
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: LioraColors.ink900.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Text(release.notes,
+                          style: LioraText.body.copyWith(fontSize: 13, height: 1.45)),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (controller.errorMessage.isNotEmpty) ...<Widget>[
+                  Text(controller.errorMessage,
+                      style: LioraText.caption.copyWith(color: LioraColors.solar400)),
+                  const SizedBox(height: 10),
+                ],
+                if (downloading) ...<Widget>[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: controller.downloadProgress > 0 ? controller.downloadProgress : null,
+                      minHeight: 8,
+                      color: LioraColors.ion400,
+                      backgroundColor: LioraColors.ink900,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    controller.downloadProgress > 0
+                        ? 'Downloading... ${(controller.downloadProgress * 100).round()}%'
+                        : 'Downloading...',
+                    style: LioraText.caption,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  SurfaceButton(
+                    label: 'Cancel',
+                    icon: Icons.close_rounded,
+                    onPressed: controller.cancelDownload,
+                  ),
+                ] else ...<Widget>[
+                  BeamButton(
+                    label: ready ? 'Opening installer...' : 'Download & install',
+                    icon: Icons.download_rounded,
+                    busy: ready,
+                    onPressed: busy ? null : () => controller.downloadAndInstall(),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Text(
+                  'Liora verifies the download with SHA-256 before Android opens its installer; you confirm the install on-device.',
+                  style: LioraText.caption.copyWith(height: 1.35),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

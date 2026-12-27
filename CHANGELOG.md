@@ -2,6 +2,62 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.0.0] - 2026-12-27
+
+The stable, feature-complete release. The transfer engine is now named
+**Beam** — Liora's direct, private, end-to-end-encrypted LAN stack (wire
+protocol `liora/1` is unchanged; v0.1.x peers interoperate with 1.0.0).
+
+### Added
+
+- **Beam engine naming:** the Rust core stack is branded **Beam** across the
+  README, docs, in-app Security/About screens and release notes. The wire
+  protocol identifier stays `liora/1`.
+- **Launch-time update check + Home "Update available" card (Android &
+  desktop):** opening the app makes one *foreground* request to the official
+  GitHub Releases API. If a newer release exists, the Home screen shows a card
+  with the new version, release title and notes. One tap (**Download &
+  install**) downloads the asset, verifies it against GitHub's published
+  SHA-256 digest (fail-closed) and opens the installer — Android's package
+  installer on phones, the Inno Setup installer on Windows. A dismiss ("Later")
+  hides the card for that version. Failed checks are silent; nothing is ever
+  downloaded or installed without a tap, and there are no background or
+  periodic checks. Desktop keeps its explicit **Settings → Updates → Check for
+  updates** action as well.
+
+### Changed
+
+- **Privacy wording updated to match actual behavior:** README, SECURITY and
+  the docs now describe the single foreground launch check honestly ("checks
+  once when the app opens in the foreground; no background/periodic checks, no
+  telemetry"). In-app copy (Settings → Updates, Security Center) updated to
+  match.
+- Android versionName 1.0.0 / versionCode 7; desktop 1.0.0.
+
+### Security
+
+- **Data-leakage audit (internal, pre-release):** no analytics, crash-reporting
+  or telemetry SDKs anywhere (Flutter, Kotlin or Rust); no Rust HTTP/WAN
+  egress — all Rust sockets are LAN peers or local discovery; the only outbound
+  connections are the HTTPS update checks to `api.github.com` and its asset
+  redirects (Dart on Android, Rust/rustls+webpki-roots TLS 1.3 on desktop,
+  https-only with `Liora/<version>` User-Agent, no cookies or identifiers);
+  discovery adverts rotate their id every 24 h and carry only alias/role/port/
+  LAN IPs; cleartext is disabled app-wide; `allowBackup=false` plus complete
+  cloud-backup and device-transfer exclusions in `data_extraction_rules.xml`
+  (device-transfer exclusions extended to database/sharedpref/external for
+  defense-in-depth); the five debug-only error logs are now gated behind
+  `kDebugMode`, so release builds log nothing at all.
+
+### Caveats (unchanged, disclosed)
+
+- The Windows code-signing certificate is still **self-signed** (not publicly
+  trusted), so SmartScreen warns on first run; a CA-issued certificate is
+  pending. The Android APK is signed with the project release key (v2+v3).
+- No independent external security review has been performed yet.
+- The v0.1.5 opt-in "Write straight to Downloads" mode remains pending
+  on-device verification.
+
 ## [0.1.5] - 2026-12-26
 
 Adds an opt-in way to receive very large files on Android without a staging
