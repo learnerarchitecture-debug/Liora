@@ -4,10 +4,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 /**
@@ -20,6 +23,13 @@ import androidx.core.app.NotificationCompat
  * engine owns the transfer and the Dart layer drives the notification text.
  */
 class TransferService : Service() {
+    /** CPU wake lock held only while a transfer session is active. */
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** Keeps the Wi-Fi radio awake so screen-off power save does not stall
+     *  in-flight LAN transfers. */
+    private var wifiLock: WifiManager.WifiLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -48,8 +58,56 @@ class TransferService : Service() {
             // If the system refuses the foreground start, stop quietly rather
             // than crashing the app mid-transfer.
             stopSelf()
+            return START_NOT_STICKY
         }
+        // Keep the CPU (and radio) awake while the session runs so doze/screen-off
+        // power saving cannot throttle or stall the transfer. Both locks are
+        // released in onDestroy/onTaskRemoved and carry a hard safety timeout.
+        acquireTransferLocks()
         return START_NOT_STICKY
+    }
+
+    private fun acquireTransferLocks() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "liora:transfer")
+            lock.setReferenceCounted(false)
+            // Hard safety cap: even if the service is never stopped cleanly, the
+            // lock expires instead of draining the battery. Normal releases happen
+            // as soon as the session ends.
+            lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+            wakeLock = lock
+        } catch (_: Throwable) {
+        }
+        try {
+            val wm = getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val lock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "liora:transfer")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wifiLock = lock
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releaseTransferLocks() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Throwable) {
+        }
+        wifiLock = null
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // The user swiped the app/notification away: stop and free the locks.
+        releaseTransferLocks()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun ensureChannel() {
@@ -99,6 +157,7 @@ class TransferService : Service() {
 
     @Suppress("DEPRECATION")
     override fun onDestroy() {
+        releaseTransferLocks()
         try {
             stopForeground(true)
         } catch (_: Throwable) {
@@ -112,5 +171,8 @@ class TransferService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
         const val EXTRA_PROGRESS = "progress"
+
+        /** 6-hour hard cap on the CPU wake lock (safety against leaks). */
+        const val WAKE_LOCK_TIMEOUT_MS = 6L * 60 * 60 * 1000
     }
 }

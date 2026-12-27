@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Held only while a transfer session is active (TransferService) so
+         screen-off doze/power-save cannot throttle or stall in-flight LAN
+         transfers; released as soon as the session ends. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Wi-Fi / LAN discovery on Android 13+ (never used for location) -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"

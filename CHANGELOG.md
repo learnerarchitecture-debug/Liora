@@ -2,6 +2,38 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.0.1] - 2026-12-27
+
+Bug-fix release: your chosen save location now survives restarts, and
+Android transfers keep the CPU and Wi-Fi radio awake so screen-off power
+saving can no longer throttle them.
+
+### Fixed
+
+- **Save location persisted across restarts:** changing the receiver root
+  (desktop Settings → Storage) is now written to `settings.json` and restored
+  when the app opens. A stale or unavailable root (e.g. an unmounted drive)
+  falls back to the platform default. The Android "write straight to
+  Downloads" mode still forces `Download/Liora` regardless of any persisted
+  root.
+- **Android transfer wake locks:** the foreground transfer service now holds
+  a partial CPU wake lock and a Wi-Fi radio lock while a session is active,
+  so doze / screen-off power saving can no longer throttle or stall in-flight
+  LAN transfers. Both are released the moment the session ends (with a 6-hour
+  hard safety cap against leaks).
+
+### Notes
+
+- **Speed investigation:** the Beam engine's hot path was audited — it is
+  already fully parallelized (8 concurrent streams, reusable buffers,
+  zero-copy framing, positional writes, credit-based sliding window).
+  Remaining speed variability comes from Wi-Fi rate adaptation, phone
+  thermals, and — on Android's default receive mode — the
+  staging → Downloads import copy competing for flash I/O. The opt-in
+  direct-to-Downloads mode removes that second copy; it remains pending
+  on-device verification.
+- Android versionName 1.0.1 / versionCode 8; desktop 1.0.1.
+
 ## [1.0.0] - 2026-12-27
 
 The stable, feature-complete release. The transfer engine is now named

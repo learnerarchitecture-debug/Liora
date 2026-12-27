@@ -47,6 +47,9 @@ impl EngineHandle {
             listen_port: 0,
             allow_loopback_join: false,
             layout: "categories".into(),
+            // The engine restores the user's persisted root on its own; the
+            // desktop has no forced-root mode.
+            root_override: None,
         };
         match catch_unwind(AssertUnwindSafe(|| Engine::new(cfg))) {
             Ok(Ok(engine)) => {

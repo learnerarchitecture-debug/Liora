@@ -119,6 +119,11 @@ pub struct EngineConfig {
     /// mode means the user picked the root `R` directly with no extra Liora
     /// level (doc 08 §3.3).
     pub layout: String,
+    /// Explicit receiver root that takes precedence over both the persisted
+    /// root and `download_root`. The Android shell sets this for the opt-in
+    /// direct-to-Downloads mode, which must force the public `Download/Liora`
+    /// folder even when a custom root was persisted earlier.
+    pub root_override: Option<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -131,6 +136,7 @@ impl Default for EngineConfig {
             listen_port: 0,
             allow_loopback_join: false,
             layout: "categories".into(),
+            root_override: None,
         }
     }
 }
@@ -160,13 +166,20 @@ impl EngineConfig {
                 .and_then(Value::as_str)
                 .unwrap_or("categories")
                 .to_string(),
+            root_override: v
+                .get("root_override")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
         })
     }
 }
 
-/// Persisted per-device settings (doc 08 §2): storage layout and the sender
-/// bandwidth cap. Loaded from `<data_dir>/settings.json`, written crash-safely
-/// by `set_storage` / `set_bandwidth_limit`.
+/// Persisted per-device settings (doc 08 §2): storage layout, the user-chosen
+/// receiver root, and the sender bandwidth cap. Loaded from
+/// `<data_dir>/settings.json`, written crash-safely by `set_storage` /
+/// `set_bandwidth_limit`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SettingsFile {
@@ -174,6 +187,11 @@ struct SettingsFile {
     /// Sender bandwidth cap in bytes/sec (0 = unlimited).
     #[serde(default)]
     bandwidth_bps: u64,
+    /// User-chosen receiver root ("" = use the platform default from
+    /// `EngineConfig`). Restored on startup when the folder still exists or
+    /// can be recreated; an explicit `root_override` wins over it.
+    #[serde(default)]
+    download_root: String,
 }
 
 /// Sanity ceiling for a bandwidth cap (10 GiB/s). Anything larger is treated as
@@ -197,10 +215,16 @@ fn clamp_bandwidth(bps: u64) -> u64 {
     bps.min(MAX_BANDWIDTH_BPS)
 }
 
-fn save_settings(data_dir: &Path, layout: &str, bandwidth_bps: u64) -> Result<(), String> {
+fn save_settings(
+    data_dir: &Path,
+    layout: &str,
+    bandwidth_bps: u64,
+    download_root: &str,
+) -> Result<(), String> {
     let raw = serde_json::to_vec_pretty(&SettingsFile {
         layout: layout.to_string(),
         bandwidth_bps: clamp_bandwidth(bandwidth_bps),
+        download_root: download_root.to_string(),
     })
     .map_err(|e| e.to_string())?;
     storage::atomic_write_bytes(&settings_path(data_dir), &raw)
@@ -574,7 +598,20 @@ impl Engine {
             })
             .unwrap_or_else(|| "categories".into());
         let bandwidth_bps = clamp_bandwidth(settings.bandwidth_bps);
-        let initial_root = cfg.download_root.clone();
+        // The user-chosen receiver root persists across restarts. It is only
+        // honored when the folder still exists or can be recreated (e.g. an
+        // unmounted SD card falls back to the platform default). An explicit
+        // `root_override` (Android direct-to-Downloads mode) wins over both.
+        let trimmed_root = settings.download_root.trim();
+        let persisted_root = (!trimmed_root.is_empty())
+            .then(|| PathBuf::from(trimmed_root))
+            .filter(|p| p.is_dir() || std::fs::create_dir_all(p).is_ok());
+        let initial_root = cfg
+            .root_override
+            .clone()
+            .or(persisted_root)
+            .unwrap_or_else(|| cfg.download_root.clone());
+        std::fs::create_dir_all(&initial_root).map_err(|e| format!("download root: {e}"))?;
         let snap = Snapshot {
             phase: "idle".into(),
             local_alias: alias,
@@ -1840,8 +1877,13 @@ impl Engine {
             *cur = layout.to_string();
         }
         let bandwidth = self.inner.bandwidth.load(Ordering::Relaxed);
-        save_settings(&self.inner.cfg.data_dir, layout, bandwidth)?;
         let root = self.inner.download_root();
+        save_settings(
+            &self.inner.cfg.data_dir,
+            layout,
+            bandwidth,
+            &root.display().to_string(),
+        )?;
         let mut st = self.inner.state.lock().unwrap();
         st.snap.storage_layout = layout.to_string();
         st.snap.download_root = root.display().to_string();
@@ -1861,8 +1903,14 @@ impl Engine {
         let bps = clamp_bandwidth(bps);
         self.inner.bandwidth.store(bps, Ordering::Relaxed);
         let layout = self.inner.layout();
-        save_settings(&self.inner.cfg.data_dir, &layout, bps)
-            .map_err(|e| format!("could not persist bandwidth limit: {e}"))?;
+        let root = self.inner.download_root();
+        save_settings(
+            &self.inner.cfg.data_dir,
+            &layout,
+            bps,
+            &root.display().to_string(),
+        )
+        .map_err(|e| format!("could not persist bandwidth limit: {e}"))?;
         {
             let mut st = self.inner.state.lock().unwrap();
             st.snap.bandwidth_limit_bps = bps;
@@ -4963,6 +5011,7 @@ mod tests {
             listen_port: 0,
             allow_loopback_join: false,
             layout: "categories".into(),
+            root_override: None,
         }
     }
 
@@ -5251,6 +5300,62 @@ mod tests {
         let eng2 = Engine::new(cfg).expect("engine reload");
         assert_eq!(eng2.snapshot().storage_layout, "single_folder");
         eng2.shutdown();
+    }
+
+    #[test]
+    fn storage_root_persists_and_override_wins() {
+        let cfg = temp_cfg("storage-root", false);
+        let data_dir = cfg.data_dir.clone();
+        let chosen = data_dir.join("chosen-root");
+        let other = data_dir.join("other-root");
+        let override_root = data_dir.join("override-root");
+
+        let eng = Engine::new(cfg.clone()).expect("engine");
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_storage", "layout": "categories", "root": chosen.to_string_lossy() }),
+        );
+        assert_eq!(PathBuf::from(&eng.snapshot().download_root), chosen);
+        eng.shutdown();
+
+        // A fresh engine with a *different* platform default must restore the
+        // user's persisted root instead of reverting to its default.
+        let mut cfg2 = cfg.clone();
+        cfg2.download_root = other.clone();
+        let eng2 = Engine::new(cfg2).expect("reload");
+        assert_eq!(PathBuf::from(&eng2.snapshot().download_root), chosen);
+        eng2.shutdown();
+
+        // An explicit root_override (Android direct-to-Downloads mode) beats
+        // the persisted root.
+        let mut cfg3 = cfg.clone();
+        cfg3.download_root = other;
+        cfg3.root_override = Some(override_root.clone());
+        let eng3 = Engine::new(cfg3).expect("reload override");
+        assert_eq!(PathBuf::from(&eng3.snapshot().download_root), override_root);
+        eng3.shutdown();
+    }
+
+    #[test]
+    fn invalid_persisted_root_falls_back_to_default() {
+        let cfg = temp_cfg("storage-invalid-root", false);
+        // A regular file blocks recreation of the persisted root's path, so
+        // the persisted root is unusable and the platform default must win.
+        std::fs::create_dir_all(&cfg.data_dir).unwrap();
+        let blocker = cfg.data_dir.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let bad_root = blocker.join("sub");
+        let settings = serde_json::json!({
+            "layout": "categories",
+            "bandwidth_bps": 0,
+            "download_root": bad_root.to_string_lossy(),
+        });
+        std::fs::write(cfg.data_dir.join("settings.json"), settings.to_string()).unwrap();
+
+        let default_root = cfg.download_root.clone();
+        let eng = Engine::new(cfg).expect("engine");
+        assert_eq!(PathBuf::from(&eng.snapshot().download_root), default_root);
+        eng.shutdown();
     }
 
     /// Small command helper (the integration harness lives in tests/).

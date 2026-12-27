@@ -350,6 +350,11 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         'listen_port': 0,
         'allow_loopback_join': false,
       };
+      if (_directModeActive) {
+        // Direct-to-Downloads mode must force the public Download/Liora
+        // folder, even when a custom root was persisted in settings.json.
+        config['root_override'] = downloadRoot;
+      }
       final transport = FfiEngineTransport.open(jsonEncode(config));
       if (_disposed || attempt != _attempt) {
         transport.dispose();

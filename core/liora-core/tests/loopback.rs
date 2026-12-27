@@ -69,6 +69,7 @@ impl Harness {
             listen_port: 0,
             allow_loopback_join: true,
             layout: "categories".into(),
+            root_override: None,
         })
         .expect("host engine");
         let peer = Engine::new(EngineConfig {
@@ -79,6 +80,7 @@ impl Harness {
             listen_port: 0,
             allow_loopback_join: true,
             layout: "categories".into(),
+            root_override: None,
         })
         .expect("peer engine");
         Harness {
@@ -814,6 +816,7 @@ fn tampered_trust_store_fails_closed_end_to_end() {
         listen_port: 0,
         allow_loopback_join: true,
         layout: "categories".into(),
+        root_override: None,
     })
     .expect("reload host");
 
