@@ -2,6 +2,38 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.0.2] - 2026-12-28
+
+Adds an opt-in "always receive from trusted devices" mode so trusted sharing
+is smooth without giving up the approval gate.
+
+### Added
+
+- **Always-receive trusted mode (Android + desktop):** a new toggle on the
+  Trusted screen keeps the trusted-receive listener armed indefinitely instead
+  of the 5-minute window. While on, trusted devices on the same network can
+  connect anytime Liora is open, and the listener re-arms itself after each
+  session, a network change, or a foreground resume — no re-arming taps. The
+  mode is persisted across restarts. The one-off "Arm for 5 minutes" action
+  remains for users who prefer the timed window.
+
+### Security
+
+- **Manifest approval is unchanged.** Even in always-receive mode, every
+  transfer still requires the receiver to review and Accept the file list
+  before anything is written. Always-receive removes the re-arming step, not
+  the approval gate.
+- Always-receive **fails closed** with an empty or corrupt trusted-device list
+  (no listener is armed). It **pauses automatically when the app leaves the
+  foreground** (the Android background-listener invariant) and re-arms on
+  resume, and it re-binds safely when the local network changes.
+- A trusted device is still cryptographically authenticated against the stored
+  hybrid identity before any session starts.
+
+### Notes
+
+- Android versionName 1.0.2 / versionCode 9; desktop 1.0.2.
+
 ## [1.0.1] - 2026-12-27
 
 Bug-fix release: your chosen save location now survives restarts, and

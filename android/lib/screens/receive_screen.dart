@@ -135,10 +135,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                                           style: LioraText.label.copyWith(fontSize: 15)),
                                       const SizedBox(height: 3),
                                       Text(
-                                        armed
-                                            ? 'Armed for ${(snap.trustedReceive.expiresInMs / 1000).ceil()}s on port '
-                                                '${snap.trustedReceive.port}. Turns off if Liora leaves the foreground.'
-                                            : 'Open a 5-minute window for devices you already trust — no code needed.',
+                                        snap.trustedReceive.persistent
+                                            ? 'Always on — listening on port ${snap.trustedReceive.port} for devices you '
+                                                'already trust. You still approve every transfer.'
+                                            : armed
+                                                ? 'Armed for ${(snap.trustedReceive.expiresInMs / 1000).ceil()}s on port '
+                                                    '${snap.trustedReceive.port}. Turns off if Liora leaves the foreground.'
+                                                : 'Open a 5-minute window for devices you already trust — no code needed.',
                                         style: LioraText.caption.copyWith(
                                           height: 1.4,
                                           color: armed ? LioraColors.ion400 : LioraColors.textSecondary,

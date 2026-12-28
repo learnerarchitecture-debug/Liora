@@ -208,10 +208,13 @@ pub struct TrustedDeviceView {
 pub struct TrustedReceiveView {
     /// True while this device accepts TRUSTED reconnects from stored entries.
     pub armed: bool,
-    /// Milliseconds remaining in the arming window.
+    /// Milliseconds remaining in the arming window (0 when `persistent`).
     pub expires_in_ms: u64,
     /// Control listener port while armed.
     pub port: u16,
+    /// True when armed in "always receive" mode (no expiry; re-arms itself
+    /// while the app is in the foreground). Manifest approval still applies.
+    pub persistent: bool,
 }
 
 /// One in-memory session security activity entry (never persisted).
@@ -337,6 +340,10 @@ pub struct Snapshot {
     pub trust_warning: Option<String>,
     /// Armed trusted-receive state.
     pub trusted_receive: TrustedReceiveView,
+    /// The persisted "always receive from trusted devices" mode (independent of
+    /// whether the listener is currently armed).
+    #[serde(default)]
+    pub trusted_receive_always: bool,
     /// True while the active session is attempting to resume.
     pub reconnecting: bool,
     /// Milliseconds until the resume grace deadline (when reconnecting).

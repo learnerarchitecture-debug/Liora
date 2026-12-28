@@ -118,16 +118,28 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
             // ---- Trusted receive -----------------------------------------
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
+                let always = app.snap.trusted_receive_always;
+                let persistent = app.snap.trusted_receive.persistent;
+                let armed = app.snap.trusted_receive.armed;
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-                    ui::paint_icon(ui.painter(), Icon::Radar, rect, if app.snap.trusted_receive.armed { ION } else { TEXT_SECONDARY });
+                    ui::paint_icon(ui.painter(), Icon::Radar, rect, if armed { ION } else { TEXT_SECONDARY });
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("Trusted receive")
                                 .font(strong(14.5))
                                 .color(TEXT),
                         );
-                        if app.snap.trusted_receive.armed {
+                        if persistent {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Always on — listening on port {}. You still approve every transfer.",
+                                    app.snap.trusted_receive.port
+                                ))
+                                .font(body(12.5))
+                                .color(ION),
+                            );
+                        } else if armed {
                             let secs = app.snap.trusted_receive.expires_in_ms / 1000;
                             ui.label(
                                 RichText::new(format!(
@@ -140,46 +152,63 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                         } else {
                             ui.label(
                                 RichText::new(
-                                    "Open a 5-minute window where trusted devices can reconnect to you without a code.",
+                                    "Let trusted devices reconnect to you without a code. You still approve every transfer.",
                                 )
                                 .font(body(12.5))
                                 .color(TEXT_SECONDARY),
                             );
                         }
                     });
-                });
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if app.snap.trusted_receive.armed {
-                        if ui::button(ui, "Stop", ui::ButtonKind::Secondary) {
-                            app.stop_trusted_receive();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut on = always;
+                        if ui.toggle_value(&mut on, "").clicked() {
+                            app.set_trusted_receive_always(on);
                         }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(if always {
+                        "Always receive: stay ready without re-arming. Pauses when Liora closes; you still approve each transfer."
                     } else {
-                        let has_trusted = app.snap.has_trusted_devices();
-                        let disabled = !has_trusted || app.snap.trust_warning.is_some();
-                        if ui::button_enabled(
+                        "Turn on \"Always receive\" to stay ready, or arm a one-off 5-minute window below."
+                    })
+                    .font(body(12.0))
+                    .color(TEXT_DIM),
+                );
+                let has_trusted = app.snap.has_trusted_devices();
+                let disabled = !has_trusted || app.snap.trust_warning.is_some();
+                if disabled {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            if app.snap.trust_warning.is_some() {
+                                "Re-pair a device first."
+                            } else {
+                                "Trust a device first."
+                            },
+                        )
+                        .font(body(12.0))
+                        .color(TEXT_DIM),
+                    );
+                }
+                if !always {
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if armed {
+                            if ui::button(ui, "Stop", ui::ButtonKind::Secondary) {
+                                app.stop_trusted_receive();
+                            }
+                        } else if ui::button_enabled(
                             ui,
-                            "Arm trusted receive",
+                            "Arm for 5 minutes",
                             ui::ButtonKind::Primary,
                             !disabled,
                         ) {
                             app.arm_trusted_receive();
                         }
-                        if disabled {
-                            ui.label(
-                                RichText::new(
-                                    if app.snap.trust_warning.is_some() {
-                                        "Re-pair a device first."
-                                    } else {
-                                        "Trust a device first."
-                                    },
-                                )
-                                .font(body(12.0))
-                                .color(TEXT_DIM),
-                            );
-                        }
-                    }
-                });
+                    });
+                }
             });
 
             ui.add_space(14.0);

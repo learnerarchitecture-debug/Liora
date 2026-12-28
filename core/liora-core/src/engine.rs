@@ -192,6 +192,10 @@ struct SettingsFile {
     /// can be recreated; an explicit `root_override` wins over it.
     #[serde(default)]
     download_root: String,
+    /// Keep trusted receive armed indefinitely (auto re-arm while foregrounded)
+    /// instead of the 5-minute manual window. Manifest approval still applies.
+    #[serde(default)]
+    trusted_receive_always: bool,
 }
 
 /// Sanity ceiling for a bandwidth cap (10 GiB/s). Anything larger is treated as
@@ -221,12 +225,20 @@ fn save_settings(
     bandwidth_bps: u64,
     download_root: &str,
 ) -> Result<(), String> {
-    let raw = serde_json::to_vec_pretty(&SettingsFile {
-        layout: layout.to_string(),
-        bandwidth_bps: clamp_bandwidth(bandwidth_bps),
-        download_root: download_root.to_string(),
-    })
-    .map_err(|e| e.to_string())?;
+    // Read-modify-write so unrelated persisted fields (e.g. the trusted-receive
+    // mode) survive a storage or bandwidth update.
+    let mut s = load_settings(data_dir);
+    s.layout = layout.to_string();
+    s.bandwidth_bps = clamp_bandwidth(bandwidth_bps);
+    s.download_root = download_root.to_string();
+    write_settings_file(data_dir, &s)
+}
+
+/// Write a full [`SettingsFile`] crash-safely. Used by the bulk setters and by
+/// read-modify-write updaters (e.g. the trusted-receive-always toggle) so a
+/// partial update never drops unrelated fields.
+fn write_settings_file(data_dir: &Path, settings: &SettingsFile) -> Result<(), String> {
+    let raw = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
     storage::atomic_write_bytes(&settings_path(data_dir), &raw)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -279,6 +291,9 @@ struct TrustedReceiveRuntime {
     stop: Arc<AtomicBool>,
     #[allow(dead_code)]
     thread: Option<JoinHandle<()>>,
+    /// True when armed in "always receive" mode: no expiry, auto re-arms while
+    /// foregrounded. Manifest approval still gates every transfer.
+    persistent: bool,
 }
 
 /// The most recent QR/CODE session peer, kept so the user can opt in to
@@ -336,6 +351,9 @@ struct EngineInner {
     /// Live sender bandwidth cap in bytes/sec (0 = unlimited). Shared with every
     /// active sender worker so `set_bandwidth_limit` retunes a running transfer.
     bandwidth: Arc<AtomicU64>,
+    /// Keep trusted receive armed indefinitely (auto re-arm while foregrounded).
+    /// Mirrors `settings.json` `trusted_receive_always` for cheap `tick` reads.
+    trusted_receive_always: AtomicBool,
     /// Debug-build only test hook: drop the live session's control socket so
     /// the resume path can be exercised end to end in loopback tests.
     #[cfg(debug_assertions)]
@@ -590,6 +608,8 @@ impl Engine {
         // A persisted `settings.json` layout wins over the platform default so
         // the user's choice survives restarts. Same for the bandwidth cap.
         let settings = load_settings(&cfg.data_dir);
+        // Capture before `settings.layout` is moved below (bool is Copy).
+        let trusted_receive_always = settings.trusted_receive_always;
         let layout = Some(settings.layout)
             .filter(|l| l == "categories" || l == "single_folder")
             .or_else(|| {
@@ -619,6 +639,7 @@ impl Engine {
             discoverable: false,
             storage_layout: layout.clone(),
             bandwidth_limit_bps: bandwidth_bps,
+            trusted_receive_always,
             ..Default::default()
         };
         let inner = Arc::new(EngineInner {
@@ -648,6 +669,7 @@ impl Engine {
             layout: Mutex::new(layout.clone()),
             storage_root: Mutex::new(initial_root),
             bandwidth: Arc::new(AtomicU64::new(bandwidth_bps)),
+            trusted_receive_always: AtomicBool::new(trusted_receive_always),
             #[cfg(debug_assertions)]
             drop_control: AtomicBool::new(false),
         });
@@ -844,7 +866,10 @@ impl EngineInner {
         // Trusted-receive arming window countdown + auto-disarm.
         if st.snap.trusted_receive.armed {
             if let Some(t) = st.trusted_receive.as_ref() {
-                if now >= t.deadline || !st.foreground {
+                // Persistent ("always receive") mode has no expiry; it only
+                // disarms when backgrounded or the network changes (both safety
+                // invariants), and re-arms via `maybe_auto_arm` below.
+                if (!t.persistent && now >= t.deadline) || !st.foreground {
                     drop(st);
                     self.disarm_trusted_receive("window expired");
                     return;
@@ -860,6 +885,7 @@ impl EngineInner {
             let remaining = st
                 .trusted_receive
                 .as_ref()
+                .filter(|t| !t.persistent)
                 .map(|t| t.deadline.saturating_duration_since(now).as_millis() as u64)
                 .unwrap_or(0);
             st.snap.trusted_receive.expires_in_ms = remaining;
@@ -1050,6 +1076,33 @@ impl EngineInner {
 impl Engine {
     fn tick(&self) {
         self.inner.tick();
+        self.maybe_auto_arm_trusted_receive();
+    }
+
+    /// Keep trusted receive ready when "always receive" is on: arm it (without
+    /// an expiry) while the app is foregrounded and idle. This re-arms after a
+    /// session ends, a network change, or a foreground resume. Manifest
+    /// approval still gates every transfer, and an empty or corrupt trust store
+    /// fails closed (no listener).
+    fn maybe_auto_arm_trusted_receive(&self) {
+        if !self.inner.trusted_receive_always.load(Ordering::Relaxed) {
+            return;
+        }
+        let should = {
+            let st = self.inner.state.lock().unwrap();
+            st.foreground && !st.snap.trusted_receive.armed && st.snap.phase == "idle"
+        };
+        if !should {
+            return;
+        }
+        {
+            let trust = self.inner.trust.lock().unwrap();
+            if trust.warning.is_some() || trust.entries.is_empty() {
+                return;
+            }
+        }
+        // `arm_trusted_receive` re-checks session/offer state and re-locks.
+        let _ = self.arm_trusted_receive(true);
     }
 
     fn phase(&self) -> String {
@@ -1086,6 +1139,7 @@ impl Engine {
             "set_trusted_only" => self.cmd_set_trusted_only(v),
             "arm_trusted_receive" => self.cmd_arm_trusted_receive(),
             "stop_trusted_receive" => self.cmd_stop_trusted_receive(),
+            "set_trusted_receive_always" => self.cmd_set_trusted_receive_always(v),
             "join_trusted" => self.cmd_join_trusted(v),
             "reset_identity" => self.cmd_reset_identity(),
             "set_storage" => self.cmd_set_storage(v),
@@ -1672,6 +1726,13 @@ impl Engine {
 
     /// Arm trusted receive for up to 5 minutes (doc 06 §6.4).
     fn cmd_arm_trusted_receive(&self) -> Result<(), String> {
+        self.arm_trusted_receive(false)
+    }
+
+    /// Arm the trusted-receive listener. `persistent` arms it without an expiry
+    /// (the "always receive" mode); the 5-minute window is the manual default.
+    /// Manifest approval still gates every transfer in both modes.
+    fn arm_trusted_receive(&self, persistent: bool) -> Result<(), String> {
         let phase = self.phase();
         if is_session_active(&phase) && phase != "offer" {
             return Err("A session is already active.".into());
@@ -1717,29 +1778,113 @@ impl Engine {
             st.snap.local_role = String::new();
             st.snap.trusted_receive = TrustedReceiveView {
                 armed: true,
-                expires_in_ms: TRUSTED_RECEIVE_WINDOW.as_millis() as u64,
+                // Persistent mode shows no countdown; the UI reads `persistent`.
+                expires_in_ms: if persistent {
+                    0
+                } else {
+                    TRUSTED_RECEIVE_WINDOW.as_millis() as u64
+                },
                 port,
+                persistent,
             };
             st.trusted_receive = Some(TrustedReceiveRuntime {
+                // Deadline is only enforced for the manual window; `tick` skips
+                // it when `persistent`.
                 deadline: Instant::now() + TRUSTED_RECEIVE_WINDOW,
                 port,
                 stop: stop.clone(),
                 thread: Some(thread),
+                persistent,
             });
             st.trusted_receive_ips = ips;
             st.snap.discoverable = self.inner.cfg.discovery;
         }
-        self.inner
-            .activity_push("session", "Trusted receive was armed.");
+        self.inner.activity_push(
+            "session",
+            if persistent {
+                "Trusted receive is on (always ready)."
+            } else {
+                "Trusted receive was armed."
+            },
+        );
         self.inner.refresh_trust_snapshot();
         self.inner.sync_advert();
         Ok(())
     }
 
-    /// Stop armed trusted receive.
+    /// Toggle "always receive from trusted devices" (persisted). When enabled
+    /// the listener is armed without an expiry and re-arms itself while the app
+    /// is foregrounded; when disabled an armed persistent listener is disarmed.
+    fn cmd_set_trusted_receive_always(&self, v: &Value) -> Result<(), String> {
+        let enabled = v
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or("enabled must be a boolean")?;
+        // Persist (read-modify-write preserves the other settings).
+        let mut s = load_settings(&self.inner.cfg.data_dir);
+        s.trusted_receive_always = enabled;
+        write_settings_file(&self.inner.cfg.data_dir, &s)?;
+        self.inner
+            .trusted_receive_always
+            .store(enabled, Ordering::Relaxed);
+        {
+            let mut st = self.inner.state.lock().unwrap();
+            st.snap.trusted_receive_always = enabled;
+        }
+        if enabled {
+            // Arm now if conditions allow; `tick` re-arms after sessions/etc.
+            let _ = self.arm_trusted_receive(true);
+            self.inner.activity_push(
+                "session",
+                "Always-receive from trusted devices was turned on.",
+            );
+        } else {
+            let was_persistent = self
+                .inner
+                .state
+                .lock()
+                .unwrap()
+                .trusted_receive
+                .as_ref()
+                .map(|t| t.persistent)
+                .unwrap_or(false);
+            if was_persistent {
+                self.inner
+                    .disarm_trusted_receive("always-receive turned off");
+            }
+            self.inner.activity_push(
+                "session",
+                "Always-receive from trusted devices was turned off.",
+            );
+        }
+        Ok(())
+    }
+
+    /// Stop armed trusted receive. In always-receive mode this also turns the
+    /// mode off (otherwise `tick` would immediately re-arm it).
     fn cmd_stop_trusted_receive(&self) -> Result<(), String> {
         if !self.inner.state.lock().unwrap().snap.trusted_receive.armed {
             return Err("Trusted receive is not armed.".into());
+        }
+        let was_persistent = self
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .trusted_receive
+            .as_ref()
+            .map(|t| t.persistent)
+            .unwrap_or(false);
+        if was_persistent {
+            // User intent is to stop, so clear the persisted mode too.
+            let mut s = load_settings(&self.inner.cfg.data_dir);
+            s.trusted_receive_always = false;
+            let _ = write_settings_file(&self.inner.cfg.data_dir, &s);
+            self.inner
+                .trusted_receive_always
+                .store(false, Ordering::Relaxed);
+            let mut st = self.inner.state.lock().unwrap();
+            st.snap.trusted_receive_always = false;
         }
         self.inner.disarm_trusted_receive("user stopped");
         self.inner
@@ -5237,6 +5382,98 @@ mod tests {
         let err = HarnessCmd::err(&eng, json!({ "cmd": "arm_trusted_receive" }));
         assert!(err.contains("Trust a device"), "unexpected error: {err}");
 
+        eng.shutdown();
+    }
+
+    #[test]
+    fn persistent_trusted_receive_arms_and_persists_flag() {
+        let cfg = temp_cfg("trusted-always", false);
+        let data_dir = cfg.data_dir.clone();
+        let eng = Engine::new(cfg.clone()).expect("engine");
+        add_direct_trust(&eng, "Quiet Phone");
+
+        // Enabling always-receive arms immediately, persistent, with no countdown.
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_trusted_receive_always", "enabled": true }),
+        );
+        let snap = eng.snapshot();
+        assert!(snap.trusted_receive.armed);
+        assert!(snap.trusted_receive.persistent);
+        assert_eq!(snap.trusted_receive.expires_in_ms, 0);
+
+        // The mode is persisted to settings.json.
+        let raw = std::fs::read_to_string(data_dir.join("settings.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            v["trusted_receive_always"],
+            json!(true),
+            "flag not persisted: {raw}"
+        );
+
+        // An explicit stop disarms AND turns the mode off; tick must not re-arm.
+        HarnessCmd::ok(&eng, json!({ "cmd": "stop_trusted_receive" }));
+        assert!(!eng.snapshot().trusted_receive.armed);
+        eng.tick();
+        assert!(
+            !eng.snapshot().trusted_receive.armed,
+            "stop must clear the mode"
+        );
+        let raw = std::fs::read_to_string(data_dir.join("settings.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            v["trusted_receive_always"],
+            json!(false),
+            "flag should be false after stop: {raw}"
+        );
+
+        eng.shutdown();
+    }
+
+    #[test]
+    fn persistent_trusted_receive_rearms_on_foreground_and_restart() {
+        let cfg = temp_cfg("trusted-always-rearm", false);
+        let data_dir = cfg.data_dir.clone();
+        let eng = Engine::new(cfg.clone()).expect("engine");
+        add_direct_trust(&eng, "Quiet Phone");
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_trusted_receive_always", "enabled": true }),
+        );
+        assert!(eng.snapshot().trusted_receive.armed);
+
+        // Backgrounding disarms (safety invariant)...
+        HarnessCmd::ok(&eng, json!({ "cmd": "set_foreground", "active": false }));
+        eng.tick();
+        assert!(!eng.snapshot().trusted_receive.armed);
+        // ...and returning to the foreground re-arms automatically.
+        HarnessCmd::ok(&eng, json!({ "cmd": "set_foreground", "active": true }));
+        eng.tick();
+        let snap = eng.snapshot();
+        assert!(snap.trusted_receive.armed);
+        assert!(snap.trusted_receive.persistent);
+        eng.shutdown();
+
+        // A fresh engine restores the mode and re-arms on its first tick
+        // (`snapshot()` drives `tick`, exactly as the platform poll does).
+        let eng2 = Engine::new(cfg).expect("reload");
+        let snap = eng2.snapshot();
+        assert!(snap.trusted_receive.armed, "mode should restore + re-arm");
+        assert!(snap.trusted_receive.persistent);
+        eng2.shutdown();
+        let _ = data_dir;
+    }
+
+    #[test]
+    fn persistent_trusted_receive_fails_closed_without_devices() {
+        // Always-receive on with an empty trust store must NOT arm a listener.
+        let eng = Engine::new(temp_cfg("trusted-always-empty", false)).expect("engine");
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_trusted_receive_always", "enabled": true }),
+        );
+        eng.tick();
+        assert!(!eng.snapshot().trusted_receive.armed);
         eng.shutdown();
     }
 

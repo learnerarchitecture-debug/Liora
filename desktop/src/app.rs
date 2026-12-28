@@ -661,6 +661,23 @@ impl LioraApp {
         }
     }
 
+    /// Toggle "always receive from trusted devices" (persisted). When on, the
+    /// trusted listener stays armed while the app is open and re-arms itself
+    /// after sessions/network changes. Manifest approval still applies.
+    pub fn set_trusted_receive_always(&mut self, enabled: bool) {
+        if self.cmd(json!({ "cmd": "set_trusted_receive_always", "enabled": enabled })) {
+            self.toast(
+                ToastKind::Success,
+                if enabled {
+                    "Trusted receive is now always on."
+                } else {
+                    "Always-receive turned off."
+                },
+            );
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
     /// Reconnect to a nearby device that is armed for trusted receive.
     pub fn join_trusted(&mut self, host: &str, port: u16) {
         self.session_detour = false;

@@ -390,16 +390,22 @@ class TrustedReceive {
     this.armed = false,
     this.expiresInMs = 0,
     this.port = 0,
+    this.persistent = false,
   });
 
   final bool armed;
   final int expiresInMs;
   final int port;
 
+  /// True when armed in "always receive" mode (no expiry; re-arms itself while
+  /// the app is foregrounded). Manifest approval still applies.
+  final bool persistent;
+
   factory TrustedReceive.fromJson(Map<String, dynamic> json) => TrustedReceive(
         armed: jsonBool(json['armed']),
         expiresInMs: jsonInt(json['expires_in_ms']),
         port: jsonInt(json['port']),
+        persistent: jsonBool(json['persistent']),
       );
 }
 
@@ -559,6 +565,7 @@ class LioraSnapshot {
     this.trustedOnly = false,
     this.trustWarning,
     this.trustedReceive = const TrustedReceive(),
+    this.trustedReceiveAlways = false,
     this.reconnecting = false,
     this.reconnectDeadlineMs = 0,
     this.reconnectRestored = false,
@@ -595,6 +602,10 @@ class LioraSnapshot {
   final bool trustedOnly;
   final String? trustWarning;
   final TrustedReceive trustedReceive;
+
+  /// The persisted "always receive from trusted devices" mode (independent of
+  /// whether the listener is currently armed).
+  final bool trustedReceiveAlways;
   final bool reconnecting;
   final int reconnectDeadlineMs;
   final bool reconnectRestored;
@@ -692,6 +703,7 @@ class LioraSnapshot {
       trustedOnly: jsonBool(json['trusted_only']),
       trustWarning: jsonStringOrNull(json['trust_warning']),
       trustedReceive: TrustedReceive.fromJson(jsonMap(json['trusted_receive']) ?? const <String, dynamic>{}),
+      trustedReceiveAlways: jsonBool(json['trusted_receive_always']),
       reconnecting: jsonBool(json['reconnecting']),
       reconnectDeadlineMs: jsonInt(json['reconnect_deadline_ms']),
       reconnectRestored: jsonBool(json['reconnect_restored']),

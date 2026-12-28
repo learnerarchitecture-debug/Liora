@@ -176,85 +176,103 @@ class _TrustedScreenState extends State<TrustedScreen> {
                     const SizedBox(height: 14),
 
                     // ---- Trusted receive --------------------------------------
-                    LioraCard(
-                      padding: const EdgeInsets.all(16),
-                      borderColor: armed ? LioraColors.ion400.withValues(alpha: 0.4) : null,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              FileGlyph(
-                                icon: Icons.sensors_rounded,
-                                color: armed ? LioraColors.ion400 : LioraColors.textSecondary,
-                                size: 42,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text('Trusted receive', style: LioraText.label.copyWith(fontSize: 15)),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      armed
-                                          ? 'Armed — listening on port ${snap.trustedReceive.port} for '
-                                              '${(snap.trustedReceive.expiresInMs / 1000).ceil()}s. Only trusted devices can connect.'
-                                          : 'Open a 5-minute window where trusted devices can reconnect to you without a code.',
-                                      style: LioraText.caption.copyWith(
-                                        height: 1.4,
-                                        color: armed ? LioraColors.ion400 : LioraColors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
+                    Builder(builder: (context) {
+                      final always = snap.trustedReceiveAlways;
+                      final persistent = snap.trustedReceive.persistent;
+                      final disabled = !snap.hasTrustedDevices || warning != null;
+                      return LioraCard(
+                        padding: const EdgeInsets.all(16),
+                        borderColor: armed ? LioraColors.ion400.withValues(alpha: 0.4) : null,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                FileGlyph(
+                                  icon: Icons.sensors_rounded,
+                                  color: armed ? LioraColors.ion400 : LioraColors.textSecondary,
+                                  size: 42,
                                 ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text('Trusted receive', style: LioraText.label.copyWith(fontSize: 15)),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        persistent
+                                            ? 'Always on — listening on port ${snap.trustedReceive.port}. You still approve every transfer.'
+                                            : armed
+                                                ? 'Armed — listening on port ${snap.trustedReceive.port} for '
+                                                    '${(snap.trustedReceive.expiresInMs / 1000).ceil()}s. Only trusted devices can connect.'
+                                                : 'Let trusted devices reconnect to you without a code. You still approve every transfer.',
+                                        style: LioraText.caption.copyWith(
+                                          height: 1.4,
+                                          color: armed ? LioraColors.ion400 : LioraColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            // Always-receive switch (the smooth, persistent mode).
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text('Always receive',
+                                          style: LioraText.body.copyWith(fontSize: 14)),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Stay ready without re-arming. Pauses when Liora leaves the '
+                                        'foreground; you still approve each transfer.',
+                                        style: LioraText.caption.copyWith(height: 1.35),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Switch(
+                                  value: always,
+                                  onChanged: disabled || _busy
+                                      ? null
+                                      : (v) => _run((e) => e.setTrustedReceiveAlways(v)),
+                                ),
+                              ],
+                            ),
+                            if (disabled) ...<Widget>[
+                              const SizedBox(height: 6),
+                              Text(
+                                warning != null ? 'Re-pair a device first.' : 'Trust a device first.',
+                                style: LioraText.caption,
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 12),
-                          if (armed)
-                            SurfaceButton(
-                              label: 'Stop trusted receive',
-                              icon: Icons.stop_circle_outlined,
-                              height: 50,
-                              busy: _busy,
-                              onPressed: () => _run((e) => e.stopTrustedReceive()),
-                            )
-                          else ...<Widget>[
-                            Builder(builder: (context) {
-                              final disabled = !snap.hasTrustedDevices || warning != null;
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  BeamButton(
-                                    label: 'Arm trusted receive',
-                                    icon: Icons.sensors_rounded,
-                                    height: 50,
-                                    busy: _busy,
-                                    onPressed: disabled ? null : () => _run((e) => e.armTrustedReceive()),
-                                  ),
-                                  if (disabled) ...<Widget>[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      warning != null ? 'Re-pair a device first.' : 'Trust a device first.',
-                                      style: LioraText.caption,
-                                    ),
-                                  ] else ...<Widget>[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      'Turns off automatically after 5 minutes, when Liora leaves the foreground, '
-                                      'or when the network changes.',
-                                      style: LioraText.caption.copyWith(height: 1.4),
-                                    ),
-                                  ],
-                                ],
-                              );
-                            }),
+                            const SizedBox(height: 12),
+                            if (armed && !always)
+                              SurfaceButton(
+                                label: 'Stop trusted receive',
+                                icon: Icons.stop_circle_outlined,
+                                height: 50,
+                                busy: _busy,
+                                onPressed: () => _run((e) => e.stopTrustedReceive()),
+                              )
+                            else if (!armed && !always)
+                              BeamButton(
+                                label: 'Arm for 5 minutes',
+                                icon: Icons.sensors_rounded,
+                                height: 50,
+                                busy: _busy,
+                                onPressed: disabled ? null : () => _run((e) => e.armTrustedReceive()),
+                              ),
                           ],
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    }),
 
                     // ---- Nearby armed trusted peers ---------------------------
                     if (armedPeers.isNotEmpty) ...<Widget>[

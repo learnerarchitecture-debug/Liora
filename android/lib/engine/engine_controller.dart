@@ -578,6 +578,14 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<String?> stopTrustedReceive() => command(<String, dynamic>{'cmd': 'stop_trusted_receive'});
 
+  /// Toggle "always receive from trusted devices" (persisted). When on, the
+  /// trusted listener stays armed while the app is foregrounded and re-arms
+  /// itself after sessions/network changes. Manifest approval still applies.
+  Future<String?> setTrustedReceiveAlways(bool enabled) => command(<String, dynamic>{
+        'cmd': 'set_trusted_receive_always',
+        'enabled': enabled,
+      });
+
   /// Reconnect in TRUSTED mode to an armed trusted receiver. When [targets] is
   /// omitted the engine uses every discovered armed trusted peer.
   Future<String?> joinTrusted({List<Map<String, dynamic>>? targets}) => command(<String, dynamic>{

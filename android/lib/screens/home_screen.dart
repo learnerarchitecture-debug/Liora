@@ -94,10 +94,15 @@ class HomeScreen extends StatelessWidget {
                           const SizedBox(height: 12),
                           InfoCard(
                             icon: Icons.verified_user_outlined,
-                            title: 'Trusted receive is armed',
-                            message: 'Trusted devices on this network can send for '
-                                '${(snapshot.trustedReceive.expiresInMs / 1000).ceil()}s. '
-                                'It turns off automatically when the app leaves the foreground.',
+                            title: snapshot.trustedReceive.persistent
+                                ? 'Trusted receive is always on'
+                                : 'Trusted receive is armed',
+                            message: snapshot.trustedReceive.persistent
+                                ? 'Trusted devices on this network can send anytime while Liora is open. '
+                                    'You still approve every transfer.'
+                                : 'Trusted devices on this network can send for '
+                                    '${(snapshot.trustedReceive.expiresInMs / 1000).ceil()}s. '
+                                    'It turns off automatically when the app leaves the foreground.',
                             color: LioraColors.ion400,
                             action: TextButton(
                               onPressed: () => _push(context, const TrustedScreen()),

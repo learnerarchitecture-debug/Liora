@@ -39,6 +39,10 @@ pub struct Snapshot {
     pub trust_warning: Option<String>,
     /// Armed trusted-receive state.
     pub trusted_receive: TrustedReceive,
+    /// The persisted "always receive from trusted devices" mode (independent of
+    /// whether the listener is currently armed).
+    #[serde(default)]
+    pub trusted_receive_always: bool,
     /// True while the active session is attempting to resume.
     pub reconnecting: bool,
     /// Milliseconds until the resume grace deadline (when reconnecting).
@@ -238,6 +242,9 @@ pub struct TrustedReceive {
     pub armed: bool,
     pub expires_in_ms: u64,
     pub port: u16,
+    /// True when armed in "always receive" mode (no expiry; auto re-arms while
+    /// foregrounded). Manifest approval still applies.
+    pub persistent: bool,
 }
 
 /// One in-memory security activity entry.

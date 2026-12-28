@@ -66,6 +66,8 @@ class DemoEngine implements EngineTransport {
   final List<Map<String, dynamic>> _activity = <Map<String, dynamic>>[];
   bool _trustedReceiveArmed = false;
   int _trustedReceiveDeadlineMs = 0;
+  bool _trustedReceivePersistent = false;
+  bool _trustedReceiveAlways = false;
   static const int _trustedReceivePort = 47825;
 
   // Reconnect preview state.
@@ -115,7 +117,19 @@ class DemoEngine implements EngineTransport {
     if (!_trustedReceiveArmed) return;
     _trustedReceiveArmed = false;
     _trustedReceiveDeadlineMs = 0;
+    _trustedReceivePersistent = false;
     _activityPush('session', detail);
+  }
+
+  /// Always-receive: keep the (simulated) listener ready while foregrounded and
+  /// idle, mirroring the engine's auto-arm. Manifest approval still applies.
+  void _maybeAutoArmTrustedReceive() {
+    if (!_trustedReceiveAlways || _trustedReceiveArmed) return;
+    if (!_foreground || _phase != 'idle') return;
+    if (_trustWarning != null || _trustedDevices.isEmpty) return;
+    _trustedReceiveArmed = true;
+    _trustedReceivePersistent = true;
+    _trustedReceiveDeadlineMs = 0;
   }
 
   int get _nowMs => _clock.elapsedMilliseconds;
@@ -142,9 +156,12 @@ class DemoEngine implements EngineTransport {
   void _advance() {
     _seedDemo();
     final now = _nowMs;
-    if (_trustedReceiveArmed && now >= _trustedReceiveDeadlineMs) {
+    if (_trustedReceiveArmed &&
+        !_trustedReceivePersistent &&
+        now >= _trustedReceiveDeadlineMs) {
       _disarmTrustedReceive('Trusted receive window expired.');
     }
+    _maybeAutoArmTrustedReceive();
     switch (_phase) {
       case 'offer':
         if (_offerCode == null || now >= _offerDeadlineMs) {
@@ -290,9 +307,13 @@ class DemoEngine implements EngineTransport {
       'trust_warning': _trustWarning,
       'trusted_receive': <String, dynamic>{
         'armed': _trustedReceiveArmed,
-        'expires_in_ms': _trustedReceiveArmed ? math.max(0, _trustedReceiveDeadlineMs - now) : 0,
+        'expires_in_ms': _trustedReceiveArmed && !_trustedReceivePersistent
+            ? math.max(0, _trustedReceiveDeadlineMs - now)
+            : 0,
         'port': _trustedReceiveArmed ? _trustedReceivePort : 0,
+        'persistent': _trustedReceiveArmed && _trustedReceivePersistent,
       },
+      'trusted_receive_always': _trustedReceiveAlways,
       'reconnecting': _reconnecting,
       'reconnect_deadline_ms': _reconnecting
           ? math.max(0, 600000 - (_nowMs - _reconnectStartMs))
@@ -547,8 +568,11 @@ class DemoEngine implements EngineTransport {
         return _setTrustedOnly(cmd['enabled'] == true);
       case 'arm_trusted_receive':
         return _armTrustedReceive();
+      case 'set_trusted_receive_always':
+        return _setTrustedReceiveAlways(cmd['enabled'] == true);
       case 'stop_trusted_receive':
         if (!_trustedReceiveArmed) return _fail('Trusted receive is not armed.');
+        _trustedReceiveAlways = false;
         _disarmTrustedReceive('Trusted receive was stopped.');
         return _ok();
       case 'join_trusted':
@@ -646,8 +670,23 @@ class DemoEngine implements EngineTransport {
       _setPhase('idle');
     }
     _trustedReceiveArmed = true;
+    _trustedReceivePersistent = false;
     _trustedReceiveDeadlineMs = _nowMs + 300000;
     _activityPush('session', 'Trusted receive was armed.');
+    return _ok();
+  }
+
+  String _setTrustedReceiveAlways(bool enabled) {
+    _trustedReceiveAlways = enabled;
+    if (enabled) {
+      _maybeAutoArmTrustedReceive();
+      _activityPush('session', 'Always-receive from trusted devices was turned on.');
+    } else {
+      if (_trustedReceivePersistent) {
+        _disarmTrustedReceive('Always-receive from trusted devices was turned off.');
+      }
+      _activityPush('session', 'Always-receive from trusted devices was turned off.');
+    }
     return _ok();
   }
 
