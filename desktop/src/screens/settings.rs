@@ -124,7 +124,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 ui.add(
                     egui::Label::new(
                         RichText::new(
-                            "Category folders group files by type. Single folder saves everything under one root you pick, with the same category subfolders and no extra Liora level.",
+                            "Category folders group files by type. Single folder saves everything under one root you pick. \"As shared\" recreates the sender's folders and file names exactly as they were shared — no category sorting.",
                         )
                         .font(body(12.5))
                         .color(TEXT_SECONDARY),
@@ -134,7 +134,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 ui.add_space(6.0);
                 let mut layout = app.snap.storage_layout.clone();
                 let mut changed = false;
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .radio_value(&mut layout, "categories".to_string(), "Category folders")
                         .changed()
@@ -143,6 +143,12 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                     }
                     if ui
                         .radio_value(&mut layout, "single_folder".to_string(), "Single folder")
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .radio_value(&mut layout, "as_shared".to_string(), "As shared")
                         .changed()
                     {
                         changed = true;

@@ -43,6 +43,13 @@ class _RadarScreenState extends State<RadarScreen> {
     final ready = engine.status == EngineStatus.ready;
     final scanning = radar.scanning || _starting;
     final started = radar.total > 0 || radar.hosts.isNotEmpty || radar.probed > 0;
+    // Discovered Liora devices advertise an alias + LAN addresses; map each
+    // address to its name so reachable devices can be labelled in the scan.
+    final peerNames = <String, String>{
+      for (final p in engine.snapshot.peers)
+        for (final a in p.addresses) a: p.name,
+    };
+    final lioraPeers = engine.snapshot.peers;
 
     return Scaffold(
       body: AmbientBackground(
@@ -120,6 +127,57 @@ class _RadarScreenState extends State<RadarScreen> {
                     ),
                     const SizedBox(height: 22),
 
+                    // Nearby Liora devices (discovered via LAN broadcasts). These
+                    // advertise an alias + LAN address, so name + IP are shown.
+                    if (lioraPeers.isNotEmpty) ...<Widget>[
+                      SectionHeader(
+                        title: 'Liora devices nearby',
+                        subtitle: '${lioraPeers.length} running Liora on this network',
+                      ),
+                      const SizedBox(height: 12),
+                      ...lioraPeers.map((p) => Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: LioraCard(
+                              padding: const EdgeInsets.all(14),
+                              radius: 20,
+                              child: Row(
+                                children: <Widget>[
+                                  FileGlyph(
+                                      icon: Icons.bolt_rounded,
+                                      color: LioraColors.ion400,
+                                      size: 40),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(sanitizeDisplayName(p.name),
+                                            style: LioraText.label.copyWith(fontSize: 15)),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          p.addresses.isEmpty
+                                              ? 'Address hidden'
+                                              : '${p.addresses.join(' · ')}  ·  port ${p.port}',
+                                          style: LioraText.caption,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (p.canTrustedReceive)
+                                    const Pill(
+                                        label: 'Ready',
+                                        icon: Icons.verified_user_outlined,
+                                        color: LioraColors.ion400,
+                                        dense: true),
+                                ],
+                              ),
+                            ),
+                          )),
+                      const SizedBox(height: 22),
+                    ],
+
                     if (radar.error != null && radar.error!.trim().isNotEmpty) ...<Widget>[
                       InfoCard(
                         icon: Icons.info_outline_rounded,
@@ -146,7 +204,7 @@ class _RadarScreenState extends State<RadarScreen> {
                       const SizedBox(height: 12),
                       ...radar.hosts.map((host) => Padding(
                             padding: const EdgeInsets.only(bottom: 10),
-                            child: _HostCard(host: host),
+                            child: _HostCard(host: host, lioraName: peerNames[host.ip]),
                           )),
                     ] else if (!scanning)
                       EmptyState(
@@ -179,9 +237,12 @@ class _RadarScreenState extends State<RadarScreen> {
 }
 
 class _HostCard extends StatelessWidget {
-  const _HostCard({required this.host});
+  const _HostCard({required this.host, this.lioraName});
 
   final RadarHost host;
+
+  /// Alias advertised by this device when it runs Liora (matched by IP).
+  final String? lioraName;
 
   IconData get _icon {
     final hints = host.hints.join(' ').toLowerCase();
@@ -214,10 +275,16 @@ class _HostCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(sanitizeDisplayName(host.ip), style: LioraText.monoStrong.copyWith(fontSize: 15)),
+                    if (lioraName != null && lioraName!.isNotEmpty)
+                      Text(sanitizeDisplayName(lioraName!),
+                          style: LioraText.label.copyWith(fontSize: 15))
+                    else
+                      Text(sanitizeDisplayName(host.ip), style: LioraText.monoStrong.copyWith(fontSize: 15)),
                     const SizedBox(height: 2),
                     Text(
-                      host.hints.isEmpty ? 'Unknown device' : host.hints.map(sanitizeDisplayName).join(' · '),
+                      lioraName != null && lioraName!.isNotEmpty
+                          ? '${host.ip}${host.hints.isEmpty ? '' : ' · ${host.hints.map(sanitizeDisplayName).join(' · ')}'}'
+                          : (host.hints.isEmpty ? 'Unknown device' : host.hints.map(sanitizeDisplayName).join(' · ')),
                       style: LioraText.caption,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -225,7 +292,8 @@ class _HostCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (_lioraReady) const Pill(label: 'Liora ready', icon: Icons.bolt_rounded, color: LioraColors.ion400, dense: true),
+              if (_lioraReady || (lioraName != null && lioraName!.isNotEmpty))
+                const Pill(label: 'Liora', icon: Icons.bolt_rounded, color: LioraColors.ion400, dense: true),
             ],
           ),
           if (host.openPorts.isNotEmpty) ...<Widget>[

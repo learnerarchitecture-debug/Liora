@@ -45,6 +45,15 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 
             // ---- Scan controls ------------------------------------------
             let radar = app.snap.radar.clone();
+            // Discovered Liora devices advertise an alias + LAN addresses; map
+            // each address to its name so reachable devices can be labelled.
+            let peer_names: std::collections::HashMap<String, String> = app
+                .snap
+                .peers
+                .iter()
+                .flat_map(|p| p.addresses.iter().map(move |a| (a.clone(), p.name.clone())))
+                .collect();
+            let liora_peers = app.snap.peers.clone();
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -101,6 +110,50 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
 
             ui.add_space(14.0);
 
+            // ---- Nearby Liora devices -----------------------------------
+            if !liora_peers.is_empty() {
+                ui::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui::section_title(ui, "Liora devices nearby");
+                        ui::badge(
+                            ui,
+                            &format!("{} device{}", liora_peers.len(), if liora_peers.len() == 1 { "" } else { "s" }),
+                            ION,
+                        );
+                    });
+                    ui.add_space(6.0);
+                    for p in &liora_peers {
+                        ui.horizontal(|ui| {
+                            ui::paint_icon(
+                                ui.painter(),
+                                Icon::Shield,
+                                egui::Rect::from_center_size(
+                                    ui.cursor().left_center() + vec2(10.0, 0.0),
+                                    vec2(20.0, 20.0),
+                                ),
+                                ION,
+                            );
+                            ui.add_space(26.0);
+                            ui.label(RichText::new(ui::clean_text(&p.name)).font(strong(14.0)).color(TEXT));
+                            let addrs = if p.addresses.is_empty() {
+                                "Address hidden".to_string()
+                            } else {
+                                format!("{}  ·  port {}", p.addresses.join(" · "), p.port)
+                            };
+                            ui.label(RichText::new(ui::clean_text(&addrs)).font(body(12.5)).color(TEXT_SECONDARY));
+                            if p.can_pair {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui::badge(ui, "Ready", ION);
+                                });
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                });
+                ui.add_space(14.0);
+            }
+
             // ---- Hosts table --------------------------------------------
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -153,11 +206,11 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     egui::Grid::new("radar-grid")
-                                        .num_columns(3)
+                                        .num_columns(4)
                                         .striped(true)
                                         .spacing([18.0, 8.0])
                                         .show(ui, |ui| {
-                                            for h in ["IP ADDRESS", "OPEN PORTS", "HINTS"] {
+                                            for h in ["DEVICE", "IP ADDRESS", "OPEN PORTS", "HINTS"] {
                                                 ui.label(
                                                     RichText::new(h)
                                                         .font(strong(11.5))
@@ -167,6 +220,16 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                                             ui.end_row();
 
                                             for host in &radar.hosts {
+                                                let device = peer_names
+                                                    .get(&host.ip)
+                                                    .map(|n| ui::clean_text(n))
+                                                    .unwrap_or_else(|| "—".to_string());
+                                                let is_liora = device != "—";
+                                                ui.label(
+                                                    RichText::new(device)
+                                                        .font(strong(13.0))
+                                                        .color(if is_liora { ION } else { TEXT_DIM }),
+                                                );
                                                 ui.label(
                                                     RichText::new(ui::clean_text(&host.ip))
                                                         .font(mono(13.5))

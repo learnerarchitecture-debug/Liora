@@ -77,6 +77,13 @@ class MainActivity : FlutterActivity() {
      */
     private val pendingShares = CopyOnWriteArrayList<Uri>()
 
+    /**
+     * Pending callback for `pickMultipleDirectories` (the multi-folder SAF
+     * picker). Held only while the system folder picker is open; resolved in
+     * [onActivityResult].
+     */
+    private var multiDirResult: MethodChannel.Result? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         acquireMulticastLock()
@@ -254,6 +261,9 @@ class MainActivity : FlutterActivity() {
                         } else {
                             dispatch(result, cacheExecutor, "CACHE_FAILED") { cacheDirectory(payload) }
                         }
+                    // Multi-folder SAF picker (ACTION_OPEN_DOCUMENT_TREE with
+                    // EXTRA_ALLOW_MULTIPLE). Returns the selected tree URIs.
+                    "pickMultipleDirectories" -> pickMultipleDirectories(result)
                     "takeSharedFiles" ->
                         dispatch(result, cacheExecutor, "SHARE_FAILED") { takeSharedFiles() }
                     "deleteCachedPaths" ->
@@ -325,11 +335,72 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    /**
+     * Opens the system folder picker with multi-select enabled and returns the
+     * chosen tree URIs as a `List<String>` (empty when the user cancels). Read
+     * permission is persisted per tree so later copies do not re-prompt.
+     */
+    private fun pickMultipleDirectories(result: MethodChannel.Result) {
+        if (multiDirResult != null) {
+            result.error("BUSY", "A folder picker is already open.", null)
+            return
+        }
+        multiDirResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        try {
+            startActivityForResult(intent, REQ_PICK_MULTI_DIR)
+        } catch (_: Throwable) {
+            multiDirResult = null
+            result.error("PICK_FAILED", "Could not open the folder picker.", null)
+        }
+    }
+
+    @Deprecated("Legacy activity-result path for the multi-folder picker only.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_PICK_MULTI_DIR) {
+            val callback = multiDirResult
+            multiDirResult = null
+            if (callback == null) {
+                super.onActivityResult(requestCode, resultCode, data)
+                return
+            }
+            if (resultCode != RESULT_OK || data == null) {
+                callback.success(emptyList<String>())
+                return
+            }
+            val uris = mutableListOf<String>()
+            val clip = data.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    uris.add(clip.getItemAt(i).uri.toString())
+                }
+            } else {
+                data.data?.let { uris.add(it.toString()) }
+            }
+            // Persist read access so copying the trees later never re-prompts.
+            for (u in uris) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        Uri.parse(u),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                } catch (_: Throwable) {
+                    // Best-effort; the grant still works for this session.
+                }
+            }
+            callback.success(uris)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     /** Installed package version, used by the on-demand GitHub update check. */
     private fun getVersionInfo(): Map<String, Any> {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val versionName = info.versionName ?: "1.0.2"
+            val versionName = info.versionName ?: "1.1.0"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
             } else {
@@ -338,7 +409,7 @@ class MainActivity : FlutterActivity() {
             }
             mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
         } catch (_: Throwable) {
-            mapOf("versionName" to "1.0.2", "versionCode" to 9)
+            mapOf("versionName" to "1.1.0", "versionCode" to 10)
         }
     }
 
@@ -822,13 +893,23 @@ class MainActivity : FlutterActivity() {
                 }
                 val requestedName = sanitizeFileName(rawName.ifEmpty { fallbackName }).ifEmpty { "file" }
 
-                val categoryDir = sanitizeSegment(item.optString("category_dir", "")).ifEmpty { "Other" }
+                val asShared = item.optBoolean("as_shared", false)
                 val parentDirs = sanitizeParentDirs(item.optString("relative_path", ""))
                 val subDir = buildString {
                     append("Liora/")
-                    append(categoryDir)
-                    if (parentDirs.isNotEmpty()) {
-                        append("/")
+                    if (!asShared) {
+                        val categoryDir =
+                            sanitizeSegment(item.optString("category_dir", "")).ifEmpty { "Other" }
+                        append(categoryDir)
+                        if (parentDirs.isNotEmpty()) {
+                            append("/")
+                            append(parentDirs)
+                        }
+                    } else if (parentDirs.isNotEmpty()) {
+                        // as_shared: keep the sender's folder structure verbatim
+                        // under Download/Liora with no category folder. The
+                        // relative path is already sanitized engine-side, and
+                        // sanitizeParentDirs re-validates it here.
                         append(parentDirs)
                     }
                 }
@@ -1047,6 +1128,9 @@ class MainActivity : FlutterActivity() {
         private const val MEDIA_CHANNEL = "app.liora/media"
         private const val PLATFORM_CHANNEL = "app.liora/platform"
         private const val MAX_FOLDER_ENTRIES = 50_000L
+
+        /** Activity-result code for the multi-folder SAF picker. */
+        private const val REQ_PICK_MULTI_DIR = 4108
         private val outboxSwept = AtomicBoolean(false)
     }
 }

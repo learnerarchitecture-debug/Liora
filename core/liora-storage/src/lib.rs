@@ -632,6 +632,15 @@ pub fn destination_for(
     Ok(root.join(category.dir_name()).join(safe))
 }
 
+/// Destination for the `as_shared` layout: the sender's (sanitized) relative
+/// path verbatim under `root`, preserving the original folder structure with no
+/// category nesting. `sanitize_relative_path` rejects `..`/absolute/NUL, so a
+/// hostile manifest can never escape `root`.
+pub fn destination_for_shared(root: &Path, relative_path: &str) -> Result<PathBuf, StorageError> {
+    let safe = sanitize_relative_path(relative_path)?;
+    Ok(root.join(safe))
+}
+
 /// Pick a non-colliding path by inserting ` (n)` before the extension.
 pub fn unique_path(path: &Path) -> PathBuf {
     if !path.exists() {
@@ -795,6 +804,21 @@ mod tests {
             "Trip/raw/a.jpg"
         );
         assert_eq!(sanitize_relative_path("a\\b\\c.txt").unwrap(), "a/b/c.txt");
+    }
+
+    #[test]
+    fn destination_for_shared_preserves_structure_and_blocks_escape() {
+        use std::path::Path;
+        let root = Path::new("/tmp/liora-root");
+        // The sender's folder structure is preserved verbatim (no category dir).
+        assert_eq!(
+            destination_for_shared(root, "Trip/raw/a.jpg").unwrap(),
+            root.join("Trip/raw/a.jpg")
+        );
+        // Hostile paths can never escape the root.
+        assert!(destination_for_shared(root, "../etc/passwd").is_err());
+        assert!(destination_for_shared(root, "/etc/passwd").is_err());
+        assert!(destination_for_shared(root, "a/../../b").is_err());
     }
 
     #[test]

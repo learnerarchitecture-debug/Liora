@@ -21,6 +21,11 @@ pub struct SavedFileView {
     pub mime: String,
     /// True when blocked by the arrival-time dangerous-content gate.
     pub blocked: bool,
+    /// True when the `as_shared` layout published this file: the receiver's
+    /// public import should keep the sender's folder structure (no category
+    /// folder). Defaults to false for the category layouts.
+    #[serde(default)]
+    pub as_shared: bool,
 }
 
 /// One manifest entry shown at review time.

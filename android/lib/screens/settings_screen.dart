@@ -540,13 +540,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               segments: const <ButtonSegment<String>>[
                                 ButtonSegment<String>(
                                   value: 'categories',
-                                  label: Text('Category folders'),
+                                  label: Text('Categories'),
                                   icon: Icon(Icons.folder_copy_outlined, size: 18),
                                 ),
                                 ButtonSegment<String>(
                                   value: 'single_folder',
                                   label: Text('Single folder'),
                                   icon: Icon(Icons.folder_outlined, size: 18),
+                                ),
+                                ButtonSegment<String>(
+                                  value: 'as_shared',
+                                  label: Text('As shared'),
+                                  icon: Icon(Icons.account_tree_outlined, size: 18),
                                 ),
                               ],
                               selected: <String>{snapshot.storageLayout},
@@ -557,9 +562,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 } else if (context.mounted) {
                                   showLioraSnack(
                                     context,
-                                    selection.first == 'single_folder'
-                                        ? 'Single-folder layout saved.'
-                                        : 'Category-folder layout saved.',
+                                    switch (selection.first) {
+                                      'single_folder' => 'Single-folder layout saved.',
+                                      'as_shared' => 'As-shared layout saved — folders keep their original structure.',
+                                      _ => 'Category-folder layout saved.',
+                                    },
                                   );
                                 }
                               },
@@ -567,10 +574,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            snapshot.isSingleFolder
-                                ? 'Single folder writes every category directly under the chosen root with no extra Liora level. '
-                                    'On Android, files are imported to Download/Liora/<category>/ after completion.'
-                                : 'Category folders group files by type under the Liora folder.',
+                            snapshot.storageLayout == 'as_shared'
+                                ? 'As shared recreates the sender\'s folders and file names exactly as they were shared — '
+                                    'no category sorting. On Android, files are imported to Download/Liora/<original folders>/.'
+                                : snapshot.isSingleFolder
+                                    ? 'Single folder writes every category directly under the chosen root with no extra Liora level. '
+                                        'On Android, files are imported to Download/Liora/<category>/ after completion.'
+                                    : 'Category folders group files by type under the Liora folder.',
                             style: LioraText.caption.copyWith(height: 1.4),
                           ),
                           const SizedBox(height: 14),
@@ -593,7 +603,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Text('PUBLIC DESTINATION', style: LioraText.caption.copyWith(letterSpacing: 1.1, color: LioraColors.slate500)),
                           const SizedBox(height: 6),
                           Text(
-                            'Download/Liora/<category>/…  (e.g. Download/Liora/Documents)',
+                            snapshot.storageLayout == 'as_shared'
+                                ? 'Download/Liora/<sender folders>/…  (exactly as shared)'
+                                : 'Download/Liora/<category>/…  (e.g. Download/Liora/Documents)',
                             style: LioraText.monoStrong.copyWith(fontSize: 13, color: LioraColors.textPrimary),
                           ),
                            const SizedBox(height: 14),

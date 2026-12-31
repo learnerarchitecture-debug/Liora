@@ -53,6 +53,21 @@ class FileCache {
     return _parseCached(raw);
   }
 
+  /// Opens the system folder picker with multi-select and returns the chosen
+  /// SAF directory-tree URIs (empty when the user cancels). Each URI can be
+  /// handed to [cacheDirectory] to copy the folder into the outbox.
+  static Future<List<String>> pickMultipleDirectories() async {
+    try {
+      final raw = await _channel.invokeMethod<List<Object?>>('pickMultipleDirectories');
+      if (raw == null) return const <String>[];
+      return raw.whereType<String>().toList(growable: false);
+    } on PlatformException {
+      return const <String>[];
+    } on MissingPluginException {
+      return const <String>[];
+    }
+  }
+
   /// Copy a SAF directory tree ([uri] from `FilePicker.pickDirectory()`) into
   /// the outbox, preserving its structure, and return its root directory.
   /// Returns `null` when the folder could not be prepared.

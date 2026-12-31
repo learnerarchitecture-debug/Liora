@@ -710,6 +710,7 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         'relative_path': file.relativePath,
         'category_dir': file.categoryDir,
         'mime': file.mime,
+        'as_shared': file.asShared,
       });
     }
     if (items.isEmpty) {

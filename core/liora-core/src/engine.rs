@@ -114,10 +114,11 @@ pub struct EngineConfig {
     pub listen_port: u16,
     /// Allow joining loopback endpoints (integration tests only).
     pub allow_loopback_join: bool,
-    /// Receiver storage layout: `"categories"` (default) or `"single_folder"`.
-    /// Both layouts place files under `<root>/<Category>/...`; single-folder
-    /// mode means the user picked the root `R` directly with no extra Liora
-    /// level (doc 08 §3.3).
+    /// Receiver storage layout: `"categories"` (default), `"single_folder"`,
+    /// or `"as_shared"`. The first two place files under `<root>/<Category>/...`
+    /// (single-folder means the user picked the root `R` directly with no extra
+    /// Liora level, doc 08 §3.3); `as_shared` recreates the sender's folder
+    /// structure verbatim under the root.
     pub layout: String,
     /// Explicit receiver root that takes precedence over both the persisted
     /// root and `download_root`. The Android shell sets this for the opt-in
@@ -432,6 +433,14 @@ fn check_disk_space(inner: &EngineInner, needed: u64) -> Result<(), String> {
     }
 }
 
+/// Receiver storage layouts:
+/// - `categories` (default): files under `<root>/<Category>/...`
+/// - `single_folder`: same, but the user picked the root directly
+/// - `as_shared`: the sender's folder structure verbatim under `<root>/...`
+fn is_known_layout(layout: &str) -> bool {
+    matches!(layout, "categories" | "single_folder" | "as_shared")
+}
+
 fn is_session_active(phase: &str) -> bool {
     matches!(
         phase,
@@ -611,11 +620,8 @@ impl Engine {
         // Capture before `settings.layout` is moved below (bool is Copy).
         let trusted_receive_always = settings.trusted_receive_always;
         let layout = Some(settings.layout)
-            .filter(|l| l == "categories" || l == "single_folder")
-            .or_else(|| {
-                (cfg.layout == "single_folder" || cfg.layout == "categories")
-                    .then(|| cfg.layout.clone())
-            })
+            .filter(|l| is_known_layout(l))
+            .or_else(|| is_known_layout(&cfg.layout).then(|| cfg.layout.clone()))
             .unwrap_or_else(|| "categories".into());
         let bandwidth_bps = clamp_bandwidth(settings.bandwidth_bps);
         // The user-chosen receiver root persists across restarts. It is only
@@ -2001,8 +2007,8 @@ impl Engine {
     /// extra Liora level.
     fn cmd_set_storage(&self, v: &Value) -> Result<(), String> {
         let layout = v.get("layout").and_then(Value::as_str).unwrap_or("");
-        if layout != "categories" && layout != "single_folder" {
-            return Err("layout must be 'categories' or 'single_folder'".into());
+        if !is_known_layout(layout) {
+            return Err("layout must be 'categories', 'single_folder' or 'as_shared'".into());
         }
         let phase = self.phase();
         if is_session_active(&phase) && phase != "offer" {
@@ -3383,6 +3389,9 @@ fn sender_result_files(manifest: &SourceManifest) -> Vec<SavedFileView> {
                 final_path: String::new(),
                 mime: f.declared_mime.clone(),
                 blocked: false,
+                // Sender-side display only; the receiver's import decides the
+                // public layout from its own settings.
+                as_shared: false,
             }
         })
         .collect()
@@ -3486,6 +3495,7 @@ fn receiver_session(
     edbg!("receiver: exporter_d ok, entering loop");
 
     let download_root = inner.download_root();
+    let layout = inner.layout();
     // Staging root for pending parts. Created only at Accept (doc 08 §7.1:
     // nothing is written to disk before the receiver accepts).
     let pending_dir = download_root
@@ -3949,10 +3959,10 @@ fn receiver_session(
                             );
                             return;
                         };
-                        let mut outcome = handle_file_complete(&r, &fc, &download_root);
+                        let mut outcome = handle_file_complete(&r, &fc, &download_root, &layout);
                         if matches!(outcome, FileOutcome::Pending) {
                             std::thread::sleep(Duration::from_millis(50));
-                            outcome = handle_file_complete(&r, &fc, &download_root);
+                            outcome = handle_file_complete(&r, &fc, &download_root, &layout);
                         }
                         edbg!(
                             "receiver: FileComplete file={} outcome={:?}",
@@ -4097,7 +4107,7 @@ fn receiver_session(
                                 let _ = ctrl.send_now(msg::envelope::Body::SessionComplete(
                                     session_complete(RES_OK, 0, files_total, bytes),
                                 ));
-                                create_empty_dirs(validated.as_ref(), &download_root);
+                                create_empty_dirs(validated.as_ref(), &download_root, &layout);
                                 // Stop the data plane and remove the (now empty)
                                 // staging dir; published files are untouched.
                                 cleanup_pending(&recv_ctx, &pending_dir);
@@ -4742,6 +4752,7 @@ fn handle_file_complete(
     ctx: &ReceiverShared,
     fc: &msg::FileComplete,
     download_root: &Path,
+    layout: &str,
 ) -> FileOutcome {
     let Some(file) = ctx.files.get(&fc.file_index).cloned() else {
         return FileOutcome::Integrity;
@@ -4761,6 +4772,7 @@ fn handle_file_complete(
             final_path: String::new(),
             mime: cls.mime.to_string(),
             blocked: false,
+            as_shared: layout == "as_shared",
         });
     }
     {
@@ -4799,7 +4811,7 @@ fn handle_file_complete(
     if fc.file_root.len() != 32 || fc.file_root != root.to_vec() {
         return FileOutcome::Integrity;
     }
-    publish_file(&file, &cls, download_root)
+    publish_file(&file, &cls, download_root, layout)
         .map(FileOutcome::Published)
         .unwrap_or(FileOutcome::Storage)
 }
@@ -4816,6 +4828,7 @@ fn publish_file(
     file: &Arc<RecvFile>,
     cls: &Classification,
     download_root: &Path,
+    layout: &str,
 ) -> Result<SavedFileView, ()> {
     let entry = &file.entry;
     let name = workers::file_name(&entry.relative_path);
@@ -4828,8 +4841,15 @@ fn publish_file(
     if !file.pending_path.exists() {
         return Err(());
     }
-    let dest = storage::destination_for(download_root, cls.category, &entry.relative_path)
-        .map_err(|_| ())?;
+    // `as_shared` keeps the sender's folder structure verbatim under the root;
+    // the other layouts file under a category folder. Both go through
+    // `sanitize_relative_path`, so a hostile manifest can never escape the root.
+    let dest = if layout == "as_shared" {
+        storage::destination_for_shared(download_root, &entry.relative_path)
+    } else {
+        storage::destination_for(download_root, cls.category, &entry.relative_path)
+    }
+    .map_err(|_| ())?;
     storage::ensure_parent(&dest).map_err(|_| ())?;
     let final_path = storage::unique_path(&dest);
     drop(file.file.lock().unwrap().take());
@@ -4850,6 +4870,7 @@ fn publish_file(
         final_path: final_path.display().to_string(),
         mime: cls.mime.to_string(),
         blocked: false,
+        as_shared: layout == "as_shared",
     })
 }
 
@@ -4865,15 +4886,21 @@ fn cleanup_pending(recv_ctx: &Option<Arc<ReceiverShared>>, pending_dir: &Path) {
     let _ = std::fs::remove_dir_all(pending_dir);
 }
 
-fn create_empty_dirs(validated: Option<&ValidatedManifest>, download_root: &Path) {
+fn create_empty_dirs(validated: Option<&ValidatedManifest>, download_root: &Path, layout: &str) {
     let Some(v) = validated else { return };
     for entry in v.dirs() {
         let Ok(rel) = storage::sanitize_relative_path(&entry.relative_path) else {
             continue;
         };
-        let dest = download_root
-            .join(storage::Category::Other.dir_name())
-            .join(rel);
+        // `as_shared` recreates the sender's directory tree verbatim under the
+        // root; the other layouts nest it under the "Other" category folder.
+        let dest = if layout == "as_shared" {
+            download_root.join(rel)
+        } else {
+            download_root
+                .join(storage::Category::Other.dir_name())
+                .join(rel)
+        };
         let _ = std::fs::create_dir_all(dest);
     }
 }
@@ -5537,6 +5564,27 @@ mod tests {
         let eng2 = Engine::new(cfg).expect("engine reload");
         assert_eq!(eng2.snapshot().storage_layout, "single_folder");
         eng2.shutdown();
+    }
+
+    #[test]
+    fn as_shared_layout_accepted_and_persisted() {
+        let cfg = temp_cfg("storage-as-shared", false);
+        let eng = Engine::new(cfg.clone()).expect("engine");
+
+        HarnessCmd::ok(&eng, json!({ "cmd": "set_storage", "layout": "as_shared" }));
+        assert_eq!(eng.snapshot().storage_layout, "as_shared");
+        eng.shutdown();
+
+        // A persisted `as_shared` layout is reloaded by a fresh engine.
+        let eng2 = Engine::new(cfg).expect("reload");
+        assert_eq!(eng2.snapshot().storage_layout, "as_shared");
+        eng2.shutdown();
+
+        // An unknown layout is still rejected.
+        let eng3 = Engine::new(temp_cfg("storage-as-shared-bad", false)).expect("engine");
+        let err = HarnessCmd::err(&eng3, json!({ "cmd": "set_storage", "layout": "flat" }));
+        assert!(err.contains("layout"), "unexpected error: {err}");
+        eng3.shutdown();
     }
 
     #[test]

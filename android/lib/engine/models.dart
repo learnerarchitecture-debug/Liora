@@ -255,6 +255,7 @@ class ResultFile {
     required this.finalPath,
     required this.mime,
     required this.blocked,
+    this.asShared = false,
   });
 
   final String name;
@@ -266,6 +267,10 @@ class ResultFile {
   final String mime;
   final bool blocked;
 
+  /// True when the `as_shared` layout was used: the public Downloads import
+  /// keeps the sender's folder structure instead of a category folder.
+  final bool asShared;
+
   factory ResultFile.fromJson(Map<String, dynamic> json) => ResultFile(
         name: jsonString(json['name']),
         relativePath: jsonString(json['relative_path']),
@@ -275,6 +280,7 @@ class ResultFile {
         finalPath: jsonString(json['final_path']),
         mime: jsonString(json['mime']),
         blocked: jsonBool(json['blocked']),
+        asShared: jsonBool(json['as_shared']),
       );
 }
 

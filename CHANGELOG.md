@@ -2,6 +2,45 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.1.0] - 2026-12-31
+
+### What's new
+
+- **"As shared" storage layout (Android + desktop):** a new save-layout option
+  that recreates the sender's folders and file names exactly as they were
+  shared — no category sorting. A shared `Trip/raw/a.jpg` arrives as
+  `Download/Liora/Trip/raw/a.jpg` (Android) or `<root>/Trip/raw/a.jpg`
+  (desktop). It sits alongside the existing Category-folders and Single-folder
+  layouts (Settings → Storage).
+- **Multiple folder selection + merged file & folder picking (Android):** the
+  folder picker now selects several folders at once via the system multi-select,
+  and files and folders combine into one single send. Desktop already combined
+  picks; the wording now makes the merge explicit.
+- **Radar shows device names + IPs:** LAN Radar now lists nearby Liora devices
+  with their advertised name, IP address and port, and labels reachable hosts
+  that run Liora with their name (desktop gains a "Device" column). The names
+  come from the same LAN broadcasts Liora already uses for discovery — nothing
+  new is collected.
+
+### Security
+
+- **`as_shared` cannot escape the receive folder:** the sender's relative path
+  is sanitized engine-side (rejects `..`, absolute paths, NUL and empty
+  components, sanitizes Windows reserved names, enforces length bounds) before
+  it is joined to the root, and the Android public-Downloads import re-validates
+  it again. A hostile manifest can never write outside the chosen folder.
+- **The dangerous-content arrival gate is unchanged** and still runs before any
+  file is published — in every layout, including `as_shared`.
+- **Multi-folder picker** persists only read access to the folders you choose;
+  symlinks and special files are skipped when copying a folder tree.
+- Internal audit of the 1.0.x changes (save-location persistence, transfer wake
+  locks, always-receive) found no regressions; path handling and the trust store
+  remain fail-closed.
+
+### Notes
+
+- Android versionName 1.1.0 / versionCode 10; desktop 1.1.0.
+
 ## [1.0.2] - 2026-12-28
 
 Adds an opt-in "always receive from trusted devices" mode so trusted sharing

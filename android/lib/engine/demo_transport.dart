@@ -762,8 +762,8 @@ class DemoEngine implements EngineTransport {
 
   String _setStorage(Map<String, dynamic> cmd) {
     final layout = (cmd['layout'] ?? '').toString();
-    if (layout != 'categories' && layout != 'single_folder') {
-      return _fail("layout must be 'categories' or 'single_folder'");
+    if (layout != 'categories' && layout != 'single_folder' && layout != 'as_shared') {
+      return _fail("layout must be 'categories', 'single_folder' or 'as_shared'");
     }
     if (_phase != 'idle' && _phase != 'offer' && !_phaseIsTerminal) {
       return _fail('A session is already active.');

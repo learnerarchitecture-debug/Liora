@@ -5,6 +5,7 @@ import '../engine/engine_controller.dart';
 import '../engine/engine_scope.dart';
 import '../engine/models.dart';
 import '../platform/file_cache.dart';
+import '../theme/liora_theme.dart';
 import '../theme/liora_tokens.g.dart';
 import '../utils/format.dart';
 import '../widgets/ambient_background.dart';
@@ -85,9 +86,10 @@ class _SendScreenState extends State<SendScreen> {
     }
   }
 
-  /// Pick a folder through Android's directory picker, copy its tree into the
-  /// private outbox (structure preserved), and queue the folder for sending.
-  Future<void> _pickFolder() async {
+  /// Pick one or more folders through Android's directory picker, copy their
+  /// trees into the private outbox (structure preserved), and queue them for
+  /// sending alongside any picked files — everything combines into one send.
+  Future<void> _pickFolders() async {
     if (_picking) return;
     final engine = EngineScope.of(context);
     setState(() {
@@ -95,28 +97,37 @@ class _SendScreenState extends State<SendScreen> {
       _folderBusy = true;
     });
     try {
-      final uri = await FilePicker.pickDirectory(
-        dialogTitle: 'Choose a folder to send',
-      );
-      if (uri == null) return;
+      final uris = await FileCache.pickMultipleDirectories();
+      if (uris.isEmpty) return;
       if (!mounted) return;
       setState(() => _working = true);
-      final cached = await FileCache.cacheDirectory(uri: uri.toString());
-      if (!mounted) return;
-      if (cached == null) {
-        showLioraSnack(context, 'Could not prepare the selected folder.', error: true);
-        return;
-      }
-      final error = await engine.addPickedFiles(<PickedFile>[
-        PickedFile(
+      final picks = <PickedFile>[];
+      var failed = 0;
+      for (final uri in uris) {
+        final cached = await FileCache.cacheDirectory(uri: uri);
+        if (cached == null) {
+          failed++;
+          continue;
+        }
+        picks.add(PickedFile(
           path: cached.path,
           name: cached.name,
           size: cached.size,
           isDirectory: true,
-        ),
-      ]);
+        ));
+      }
       if (!mounted) return;
-      if (error != null) showLioraSnack(context, error, error: true);
+      if (picks.isEmpty) {
+        showLioraSnack(context, 'Could not prepare the selected folders.', error: true);
+        return;
+      }
+      final error = await engine.addPickedFiles(picks);
+      if (!mounted) return;
+      if (error != null) {
+        showLioraSnack(context, error, error: true);
+      } else if (failed > 0) {
+        showLioraSnack(context, '$failed folder(s) could not be added.');
+      }
     } catch (_) {
       if (mounted) showLioraSnack(context, 'Folder selection failed.', error: true);
     } finally {
@@ -203,7 +214,8 @@ class _SendScreenState extends State<SendScreen> {
         icon: Icons.arrow_upward_rounded,
         title: 'No files selected',
         message:
-            'Pick photos, documents or a whole folder to send. Folders keep their structure. Everything stays on your LAN — nothing is uploaded.',
+            'Pick multiple files and/or whole folders — everything you choose combines into one send. '
+            'Folders keep their structure. Everything stays on your LAN — nothing is uploaded.',
         action: Column(
           children: <Widget>[
             BeamButton(
@@ -214,10 +226,10 @@ class _SendScreenState extends State<SendScreen> {
             ),
             const SizedBox(height: 12),
             SurfaceButton(
-              label: 'Choose folder',
+              label: 'Choose folders',
               icon: Icons.folder_outlined,
               busy: _picking && _folderBusy,
-              onPressed: _pickFolder,
+              onPressed: _pickFolders,
             ),
           ],
         ),
@@ -288,12 +300,18 @@ class _SendScreenState extends State<SendScreen> {
         ),
         const SizedBox(height: 10),
         SurfaceButton(
-          label: 'Add folder',
+          label: 'Add folders',
           icon: Icons.folder_outlined,
           busy: _picking && _folderBusy,
-          onPressed: _pickFolder,
+          onPressed: _pickFolders,
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 8),
+        Text(
+          'Files and folders combine into one send.',
+          textAlign: TextAlign.center,
+          style: LioraText.caption.copyWith(color: LioraColors.textSecondary),
+        ),
+        const SizedBox(height: 16),
         BeamButton(
           label: 'Show QR & code',
           icon: Icons.qr_code_2_rounded,
