@@ -570,6 +570,11 @@ class DemoEngine implements EngineTransport {
         return _armTrustedReceive();
       case 'set_trusted_receive_always':
         return _setTrustedReceiveAlways(cmd['enabled'] == true);
+      case 'set_device_auto_accept':
+        return _setDeviceAutoAccept(
+          (cmd['device_id'] ?? '').toString(),
+          cmd['enabled'] == true,
+        );
       case 'stop_trusted_receive':
         if (!_trustedReceiveArmed) return _fail('Trusted receive is not armed.');
         _trustedReceiveAlways = false;
@@ -687,6 +692,20 @@ class DemoEngine implements EngineTransport {
       }
       _activityPush('session', 'Always-receive from trusted devices was turned off.');
     }
+    return _ok();
+  }
+
+  String _setDeviceAutoAccept(String deviceId, bool enabled) {
+    final idx = _trustedDevices.indexWhere((d) => d['id'] == deviceId);
+    if (idx < 0) return _fail('That device is not in your trusted list.');
+    final alias = '${_trustedDevices[idx]['alias']}';
+    _trustedDevices[idx]['auto_accept'] = enabled;
+    _activityPush(
+      'trust',
+      enabled
+          ? 'Auto-accept turned ON for $alias — its files arrive without a tap.'
+          : 'Auto-accept turned OFF for $alias.',
+    );
     return _ok();
   }
 

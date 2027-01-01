@@ -2,6 +2,36 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.2.0] - 2027-01-01
+
+### What's new
+
+- **Per-device auto-accept (opt-in):** each trusted device now has an
+  **Auto-accept files** toggle on the Trusted screen (Android + desktop). When
+  on, that device's incoming transfers are accepted without the per-transfer
+  Approve tap. It is **off by default** — the normal review-and-accept gate is
+  unchanged unless you explicitly opt a specific device in.
+- **Radar quick-connect:** the LAN Radar's "Liora devices nearby" list now has a
+  **Send** action (Android + desktop) that jumps straight to the send flow for
+  that device, so you no longer have to find it elsewhere first.
+
+### Security
+
+- **Auto-accept is granular, opt-in, and never skips validation.** Even with it
+  on, the manifest is still fully validated and the arrival-time
+  dangerous-content gate still runs — only the manual Approve tap is skipped,
+  and only for the device you opted in. The global default remains "approve
+  every transfer" (this is the per-device form of auto-accept).
+- **The trust store is untouched.** Auto-accept choices live in `settings.json`
+  (keyed by device id), *not* in the integrity-tagged trust store, so existing
+  `trust.json` files are never invalidated and no device ever has to re-pair.
+  Forgetting a device also clears its auto-accept entry, and only devices
+  already on the trusted list can be opted in (an unknown id is rejected).
+
+### Notes
+
+- Android versionName 1.2.0 / versionCode 13; desktop 1.2.0.
+
 ## [1.1.2] - 2027-01-01
 
 ### What's new

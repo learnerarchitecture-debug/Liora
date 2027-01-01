@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Ui, vec2};
 
-use crate::app::LioraApp;
+use crate::app::{LioraApp, Screen};
 use crate::theme::*;
 use crate::ui::{self, Icon};
 
@@ -142,11 +142,16 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                                 format!("{}  ·  port {}", p.addresses.join(" · "), p.port)
                             };
                             ui.label(RichText::new(ui::clean_text(&addrs)).font(body(12.5)).color(TEXT_SECONDARY));
-                            if p.can_pair {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if p.can_pair {
                                     ui::badge(ui, "Ready", ION);
-                                });
-                            }
+                                }
+                                // Quick connect: jump to the send flow for this
+                                // device (pick files, then it joins this peer).
+                                if ui::button(ui, "Send", ui::ButtonKind::Secondary) {
+                                    app.go(Screen::Send);
+                                }
+                            });
                         });
                         ui.add_space(4.0);
                     }

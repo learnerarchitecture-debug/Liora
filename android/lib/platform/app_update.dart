@@ -14,8 +14,8 @@ const String _latestReleaseApiUrl =
 
 /// Must match `version:` in pubspec.yaml (kept as a fallback for the rare case
 /// where the platform channel is unavailable, e.g. in widget previews).
-const String lioraFallbackVersionName = '1.1.2';
-const int lioraFallbackVersionCode = 12;
+const String lioraFallbackVersionName = '1.2.0';
+const int lioraFallbackVersionCode = 13;
 
 const MethodChannel _platformChannel = MethodChannel('app.liora/platform');
 

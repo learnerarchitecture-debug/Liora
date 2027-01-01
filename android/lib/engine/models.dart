@@ -369,6 +369,7 @@ class TrustedDevice {
     required this.pairedAtMs,
     required this.lastSeenMs,
     required this.protocolVersion,
+    this.autoAccept = false,
   });
 
   final String id;
@@ -379,6 +380,10 @@ class TrustedDevice {
   final int lastSeenMs;
   final int protocolVersion;
 
+  /// When true, this device's incoming files are accepted automatically
+  /// (no per-transfer Approve tap). Opt-in per device; default false.
+  final bool autoAccept;
+
   factory TrustedDevice.fromJson(Map<String, dynamic> json) => TrustedDevice(
         id: jsonString(json['id']),
         alias: jsonString(json['alias']),
@@ -387,6 +392,7 @@ class TrustedDevice {
         pairedAtMs: jsonInt(json['paired_at_ms']),
         lastSeenMs: jsonInt(json['last_seen_ms']),
         protocolVersion: jsonInt(json['protocol_version']),
+        autoAccept: jsonBool(json['auto_accept']),
       );
 }
 

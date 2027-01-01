@@ -678,6 +678,25 @@ impl LioraApp {
         }
     }
 
+    /// Opt a trusted device in/out of automatic file acceptance (no per-transfer
+    /// Approve tap). The manifest is still validated and the dangerous-content
+    /// gate still runs. Default off.
+    pub fn set_device_auto_accept(&mut self, device_id: &str, enabled: bool) {
+        let msg = if enabled {
+            "Auto-accept ON for this device — its files arrive without a tap."
+        } else {
+            "Auto-accept OFF for this device."
+        };
+        if self.cmd(json!({
+            "cmd": "set_device_auto_accept",
+            "device_id": device_id,
+            "enabled": enabled
+        })) {
+            self.toast(ToastKind::Success, msg);
+            self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
     /// Reconnect to a nearby device that is armed for trusted receive.
     pub fn join_trusted(&mut self, host: &str, port: u16) {
         self.session_detour = false;

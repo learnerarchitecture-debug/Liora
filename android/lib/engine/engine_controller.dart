@@ -586,6 +586,15 @@ class EngineController extends ChangeNotifier with WidgetsBindingObserver {
         'enabled': enabled,
       });
 
+  /// Opt a trusted device in/out of automatic file acceptance. When on, that
+  /// device's transfers are accepted without the per-transfer Approve tap
+  /// (manifest validation + the dangerous-content gate still run). Default off.
+  Future<String?> setDeviceAutoAccept(String deviceId, bool enabled) => command(<String, dynamic>{
+        'cmd': 'set_device_auto_accept',
+        'device_id': deviceId,
+        'enabled': enabled,
+      });
+
   /// Reconnect in TRUSTED mode to an armed trusted receiver. When [targets] is
   /// omitted the engine uses every discovered armed trusted peer.
   Future<String?> joinTrusted({List<Map<String, dynamic>>? targets}) => command(<String, dynamic>{

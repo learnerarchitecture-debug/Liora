@@ -411,6 +411,34 @@ class _TrustedScreenState extends State<TrustedScreen> {
                                   'Trusted ${formatTimestamp(device.pairedAtMs)} · last used ${formatTimestamp(device.lastSeenMs)}',
                                   style: LioraText.caption.copyWith(height: 1.4),
                                 ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text('Auto-accept files',
+                                              style: LioraText.body.copyWith(fontSize: 13.5)),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            device.autoAccept
+                                                ? 'On — files from this device arrive without an Approve tap. The dangerous-file gate still runs.'
+                                                : 'Off — you review and approve each transfer from this device.',
+                                            style: LioraText.caption.copyWith(height: 1.35),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Switch.adaptive(
+                                      value: device.autoAccept,
+                                      onChanged: _busy
+                                          ? null
+                                          : (v) => _run(
+                                              (e) => e.setDeviceAutoAccept(device.id, v)),
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
                           ),

@@ -197,6 +197,13 @@ struct SettingsFile {
     /// instead of the 5-minute manual window. Manifest approval still applies.
     #[serde(default)]
     trusted_receive_always: bool,
+    /// Device ids (hex bundle hashes) of trusted devices whose incoming files
+    /// are accepted automatically. Empty by default — the normal "review and
+    /// accept" manifest gate is unchanged unless the user opts a device in.
+    /// Stored here (not in the integrity-tagged trust store) so adding it can
+    /// never invalidate existing `trust.json` files.
+    #[serde(default)]
+    auto_accept_device_ids: Vec<String>,
 }
 
 /// Sanity ceiling for a bandwidth cap (10 GiB/s). Anything larger is treated as
@@ -355,6 +362,9 @@ struct EngineInner {
     /// Keep trusted receive armed indefinitely (auto re-arm while foregrounded).
     /// Mirrors `settings.json` `trusted_receive_always` for cheap `tick` reads.
     trusted_receive_always: AtomicBool,
+    /// Device ids whose incoming files are auto-accepted (mirrors
+    /// `settings.json` `auto_accept_device_ids`). Empty by default.
+    auto_accept: Mutex<std::collections::HashSet<String>>,
     /// Debug-build only test hook: drop the live session's control socket so
     /// the resume path can be exercised end to end in loopback tests.
     #[cfg(debug_assertions)]
@@ -676,6 +686,7 @@ impl Engine {
             storage_root: Mutex::new(initial_root),
             bandwidth: Arc::new(AtomicU64::new(bandwidth_bps)),
             trusted_receive_always: AtomicBool::new(trusted_receive_always),
+            auto_accept: Mutex::new(settings.auto_accept_device_ids.into_iter().collect()),
             #[cfg(debug_assertions)]
             drop_control: AtomicBool::new(false),
         });
@@ -928,6 +939,9 @@ impl EngineInner {
 
     /// Rebuild the trusted-device snapshot fields and the Security Center view.
     fn refresh_trust_snapshot(&self) {
+        // Snapshot the auto-accept set first (cheap clone) so we never hold the
+        // auto_accept lock across the trust/state locks.
+        let auto_accept = self.auto_accept.lock().unwrap().clone();
         let trust = self.trust.lock().unwrap();
         let mut st = self.state.lock().unwrap();
         st.snap.trusted_devices = trust
@@ -941,6 +955,7 @@ impl EngineInner {
                 paired_at_ms: e.paired_at_ms,
                 last_seen_ms: e.last_seen_ms,
                 protocol_version: e.protocol_version,
+                auto_accept: auto_accept.contains(&e.id),
             })
             .collect();
         st.snap.trusted_only = trust.trusted_only;
@@ -1146,6 +1161,7 @@ impl Engine {
             "arm_trusted_receive" => self.cmd_arm_trusted_receive(),
             "stop_trusted_receive" => self.cmd_stop_trusted_receive(),
             "set_trusted_receive_always" => self.cmd_set_trusted_receive_always(v),
+            "set_device_auto_accept" => self.cmd_set_device_auto_accept(v),
             "join_trusted" => self.cmd_join_trusted(v),
             "reset_identity" => self.cmd_reset_identity(),
             "set_storage" => self.cmd_set_storage(v),
@@ -1670,6 +1686,19 @@ impl Engine {
         let Some(entry) = removed else {
             return Err("That device is not in your trusted list.".into());
         };
+        // Clean up any auto-accept opt-in for the forgotten device so a stale
+        // id never lingers in settings.
+        {
+            let mut set = self.inner.auto_accept.lock().unwrap();
+            set.remove(id);
+        }
+        {
+            let mut s = load_settings(&self.inner.cfg.data_dir);
+            if s.auto_accept_device_ids.iter().any(|x| x.as_str() == id) {
+                s.auto_accept_device_ids.retain(|x| x.as_str() != id);
+                let _ = write_settings_file(&self.inner.cfg.data_dir, &s);
+            }
+        }
         self.inner.activity_push(
             "trust",
             &format!("{} was removed from your trusted list.", entry.alias),
@@ -1863,6 +1892,60 @@ impl Engine {
                 "Always-receive from trusted devices was turned off.",
             );
         }
+        Ok(())
+    }
+
+    /// Opt a trusted device in/out of automatic file acceptance. When enabled,
+    /// that device's incoming transfers are accepted without the per-transfer
+    /// Approve tap (the manifest is still validated and the dangerous-content
+    /// gate still runs). Stored in settings.json, never in the integrity-tagged
+    /// trust store, so existing trusted-device lists are never invalidated.
+    fn cmd_set_device_auto_accept(&self, v: &Value) -> Result<(), String> {
+        let device_id = v
+            .get("device_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if device_id.is_empty() {
+            return Err("device_id is required".into());
+        }
+        let enabled = v
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or("enabled must be a boolean")?;
+        // Only devices already on the trusted list can be auto-accepted.
+        let alias = {
+            let trust = self.inner.trust.lock().unwrap();
+            match trust.find_id(&device_id) {
+                Some(e) => e.alias.clone(),
+                None => return Err("That device is not in your trusted list.".into()),
+            }
+        };
+        {
+            let mut set = self.inner.auto_accept.lock().unwrap();
+            if enabled {
+                set.insert(device_id.clone());
+            } else {
+                set.remove(&device_id);
+            }
+        }
+        {
+            // Persist (read-modify-write preserves the other settings).
+            let mut s = load_settings(&self.inner.cfg.data_dir);
+            s.auto_accept_device_ids.retain(|id| id != &device_id);
+            if enabled {
+                s.auto_accept_device_ids.push(device_id.clone());
+            }
+            write_settings_file(&self.inner.cfg.data_dir, &s)?;
+        }
+        self.inner.refresh_trust_snapshot();
+        let detail = if enabled {
+            format!("Auto-accept turned ON for {alias} — its files arrive without a tap.")
+        } else {
+            format!("Auto-accept turned OFF for {alias}.")
+        };
+        self.inner.activity_push("trust", &detail);
         Ok(())
     }
 
@@ -3464,6 +3547,7 @@ fn receiver_session(
     cmd_rx: Receiver<SessionCmd>,
 ) {
     let peer_caps = info.peer_caps;
+    let peer_identity = info.peer_identity.clone();
     let SessionInfo {
         tls,
         seq_tx,
@@ -3471,6 +3555,20 @@ fn receiver_session(
         session_id,
         ..
     } = info;
+    // Per-device auto-accept: true only when this peer is a trusted device the
+    // user explicitly opted in. Locks trust and auto_accept separately (never
+    // held together) to keep lock ordering identical to the rest of the engine.
+    let peer_auto_id = {
+        let trust = inner.trust.lock().unwrap();
+        trust.find_identity(&peer_identity).map(|e| e.id.clone())
+    };
+    let auto_accept_armed = match &peer_auto_id {
+        Some(id) => inner.auto_accept.lock().unwrap().contains(id),
+        None => false,
+    };
+    if auto_accept_armed {
+        edbg!("receiver: peer auto-accept is ON for this trusted device");
+    }
     edbg!("receiver: session start seq_tx={seq_tx} seq_rx={seq_rx} peer_caps={peer_caps:#x}");
     let (out_tx, out_rx) = mpsc::channel::<msg::envelope::Body>();
     let mut ctrl = CtrlConn::new(tls, out_rx, seq_tx, seq_rx);
@@ -3533,7 +3631,14 @@ fn receiver_session(
         // Commands.
         let mut want_cancel = false;
         loop {
-            let received = cmd_rx.try_recv();
+            let mut received = cmd_rx.try_recv();
+            // Per-device auto-accept: when no command arrived and this trusted
+            // peer opted in, accept on the user's behalf by reusing the normal
+            // Accept path below (manifest validation and the dangerous-content
+            // gate still run; only the manual tap is skipped).
+            if auto_accept_armed && received.is_err() && review_ready && !accepted {
+                received = Ok(SessionCmd::Accept);
+            }
             if let Ok(c) = &received {
                 edbg!("receiver: cmd {c:?} (review_ready={review_ready} accepted={accepted})");
             }
@@ -5501,6 +5606,73 @@ mod tests {
         );
         eng.tick();
         assert!(!eng.snapshot().trusted_receive.armed);
+        eng.shutdown();
+    }
+
+    #[test]
+    fn per_device_auto_accept_opt_in_persist_and_cleanup() {
+        let eng = Engine::new(temp_cfg("auto-accept", false)).expect("engine");
+        let id = add_direct_trust(&eng, "Studio Laptop");
+        let settings_path = eng.inner.cfg.data_dir.join("settings.json");
+
+        // An unknown device can never be opted in.
+        let err = HarnessCmd::err(
+            &eng,
+            json!({ "cmd": "set_device_auto_accept", "device_id": "nope", "enabled": true }),
+        );
+        assert!(err.contains("trusted"), "unexpected error: {err}");
+
+        // Opt in -> the snapshot reflects it and settings.json persists it.
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_device_auto_accept", "device_id": id, "enabled": true }),
+        );
+        let dev = eng
+            .snapshot()
+            .trusted_devices
+            .iter()
+            .find(|d| d.id == id)
+            .expect("device present")
+            .clone();
+        assert!(dev.auto_accept, "auto_accept should be on after opt-in");
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+        assert!(
+            v["auto_accept_device_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x == &json!(id)),
+            "id not persisted: {v}"
+        );
+
+        // Toggle off -> snapshot false and removed from settings.
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_device_auto_accept", "device_id": id, "enabled": false }),
+        );
+        let dev = eng
+            .snapshot()
+            .trusted_devices
+            .iter()
+            .find(|d| d.id == id)
+            .expect("device present")
+            .clone();
+        assert!(!dev.auto_accept, "auto_accept should be off after toggle");
+
+        // Opt in again, then forget the device -> the id is cleaned up.
+        HarnessCmd::ok(
+            &eng,
+            json!({ "cmd": "set_device_auto_accept", "device_id": id, "enabled": true }),
+        );
+        HarnessCmd::ok(&eng, json!({ "cmd": "forget_peer", "id": id }));
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+        assert!(
+            v["auto_accept_device_ids"].as_array().unwrap().is_empty(),
+            "stale id left behind: {v}"
+        );
+
         eng.shutdown();
     }
 

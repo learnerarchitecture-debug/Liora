@@ -233,6 +233,9 @@ pub struct TrustedDevice {
     pub paired_at_ms: u64,
     pub last_seen_ms: u64,
     pub protocol_version: u32,
+    /// Opt-in: accept this device's files without the per-transfer Approve tap.
+    #[serde(default)]
+    pub auto_accept: bool,
 }
 
 /// Armed trusted-receive window state.

@@ -14,6 +14,7 @@ import '../widgets/cards.dart';
 import '../widgets/engine_banner.dart';
 import '../widgets/feedback.dart';
 import '../widgets/indicators.dart';
+import 'send_screen.dart';
 
 /// LAN Radar: passive reachability view of the local network. "Look, don't touch."
 class RadarScreen extends StatefulWidget {
@@ -140,37 +141,57 @@ class _RadarScreenState extends State<RadarScreen> {
                             child: LioraCard(
                               padding: const EdgeInsets.all(14),
                               radius: 20,
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: <Widget>[
-                                  FileGlyph(
-                                      icon: Icons.bolt_rounded,
-                                      color: LioraColors.ion400,
-                                      size: 40),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(sanitizeDisplayName(p.name),
-                                            style: LioraText.label.copyWith(fontSize: 15)),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          p.addresses.isEmpty
-                                              ? 'Address hidden'
-                                              : '${p.addresses.join(' · ')}  ·  port ${p.port}',
-                                          style: LioraText.caption,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
+                                  Row(
+                                    children: <Widget>[
+                                      FileGlyph(
+                                          icon: Icons.bolt_rounded,
+                                          color: LioraColors.ion400,
+                                          size: 40),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            Text(sanitizeDisplayName(p.name),
+                                                style: LioraText.label.copyWith(fontSize: 15)),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              p.addresses.isEmpty
+                                                  ? 'Address hidden'
+                                                  : '${p.addresses.join(' · ')}  ·  port ${p.port}',
+                                              style: LioraText.caption,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
                                         ),
-                                      ],
+                                      ),
+                                      if (p.canTrustedReceive)
+                                        const Pill(
+                                            label: 'Ready',
+                                            icon: Icons.verified_user_outlined,
+                                            color: LioraColors.ion400,
+                                            dense: true),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  // Quick connect: jump straight to the send flow
+                                  // for this device (pick files, then it joins this
+                                  // peer over trusted/QR — no need to find it first).
+                                  SurfaceButton(
+                                    label: p.canTrustedReceive
+                                        ? 'Send files to this device'
+                                        : 'Send files',
+                                    icon: Icons.send_rounded,
+                                    height: 44,
+                                    onPressed: () => Navigator.of(context).push<void>(
+                                      MaterialPageRoute<void>(
+                                          builder: (_) => const SendScreen()),
                                     ),
                                   ),
-                                  if (p.canTrustedReceive)
-                                    const Pill(
-                                        label: 'Ready',
-                                        icon: Icons.verified_user_outlined,
-                                        color: LioraColors.ion400,
-                                        dense: true),
                                 ],
                               ),
                             ),

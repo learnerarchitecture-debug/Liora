@@ -206,6 +206,11 @@ pub struct TrustedDeviceView {
     pub last_seen_ms: u64,
     /// Last-known protocol version.
     pub protocol_version: u32,
+    /// When true, files from this trusted device are accepted automatically
+    /// (no per-transfer Approve tap). Opt-in per device; default false, so the
+    /// normal "review and accept" gate is unchanged unless the user opts in.
+    #[serde(default)]
+    pub auto_accept: bool,
 }
 
 /// Armed trusted-receive window state.

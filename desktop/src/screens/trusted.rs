@@ -309,6 +309,16 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                                 );
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let mut auto = device.auto_accept;
+                                let resp = ui.toggle_value(&mut auto, "Auto-accept");
+                                let resp = ui::hover_tip(
+                                    resp,
+                                    "Skip the Approve tap for files from this device. \
+                                     The manifest is still validated and the dangerous-file gate still runs.",
+                                );
+                                if resp.clicked() {
+                                    app.set_device_auto_accept(&device.id, auto);
+                                }
                                 if ui::button(ui, "Forget", ui::ButtonKind::Danger) {
                                     app.forget_peer(&device.id);
                                 }
