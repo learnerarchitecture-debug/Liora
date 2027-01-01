@@ -2,6 +2,35 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.1.1] - 2027-01-01
+
+### What's new
+
+- **Publisher / copyright metadata on Windows:** the executable's version
+  resource now carries the author and copyright — File Properties → Details
+  shows **Company: Ayush Gupta**, **Copyright: "Copyright (c) 2026 Ayush
+  Gupta"**, and the correct product version. The installer's Publisher
+  (Add/Remove Programs) was already "Ayush Gupta"; this completes the
+  executable's own metadata.
+
+### Security
+
+- **Version resource no longer drifts:** `desktop/build.rs` now generates the
+  Windows version resource from the crate version at build time, so the
+  embedded FileVersion/ProductVersion always match the release (it was
+  hard-coded and had gone stale at 0.1.0). No change to the signing model —
+  artifacts remain Authenticode-signed with the project's **self-signed**
+  certificate, so Windows still shows "Unknown publisher" in the UAC/SmartScreen
+  prompt until a CA-issued certificate is purchased. The author name is embedded
+  in the certificate subject (`CN=Liora (Ayush Gupta)`), the file Company, and
+  the installer Publisher.
+
+### Notes
+
+- Android versionName 1.1.1 / versionCode 11; desktop 1.1.1. Android and Linux
+  artifacts are functionally identical to 1.1.0 (this release corrects the
+  Windows executable's embedded metadata).
+
 ## [1.1.0] - 2026-12-31
 
 ### What's new
