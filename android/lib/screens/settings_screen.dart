@@ -761,6 +761,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               Text('Sora · Manrope · JetBrains Mono (OFL)', style: LioraText.mono.copyWith(fontSize: 12)),
                             ],
                           ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: <Widget>[
+                              Expanded(child: Text('Author', style: LioraText.caption)),
+                              Text('Ayush Gupta', style: LioraText.mono.copyWith(fontSize: 12)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: <Widget>[
+                              Expanded(child: Text('Copyright', style: LioraText.caption)),
+                              Text('© 2026 Ayush Gupta', style: LioraText.mono.copyWith(fontSize: 12)),
+                            ],
+                          ),
                         ],
                       ),
                     ),

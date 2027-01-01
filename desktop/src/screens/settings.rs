@@ -456,7 +456,7 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                 });
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("Native Windows app · Rust + egui · Built by Ayush Gupta")
+                    RichText::new("Native Windows app · Rust + egui · Built by Ayush Gupta · © 2026 Ayush Gupta")
                         .font(body(12.0))
                         .color(TEXT_DIM),
                 );

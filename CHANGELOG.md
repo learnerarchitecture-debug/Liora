@@ -2,6 +2,23 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.1.2] - 2027-01-01
+
+### What's new
+
+- **Author & copyright in the About screen:** the About section (Android
+  Settings → About, and desktop Settings → About) now shows **Author: Ayush
+  Gupta** and **© 2026 Ayush Gupta**, so the author is visible in-app on every
+  platform — matching the Windows executable's Company/Copyright metadata and
+  the installer's Publisher.
+
+### Notes
+
+- Android versionName 1.1.2 / versionCode 12; desktop 1.1.2. The Android
+  signing certificate already carries the author (`O=Ayush Gupta`); the app
+  name/label stays "Liora" (the brand). Windows executable metadata is
+  unchanged from 1.1.1.
+
 ## [1.1.1] - 2027-01-01
 
 ### What's new
