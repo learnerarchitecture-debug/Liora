@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static app shortcuts (long-press the Liora icon). Each launches MainActivity
+     with a `liora_action` extra; MainActivity stores it and Flutter consumes it
+     once to open the matching screen. Unknown/missing actions simply open the
+     app normally, so a shortcut can never break a launch. Labels are string
+     resources (AAPT requires @string references here, not literals). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="send"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_send"
+        android:shortcutLongLabel="@string/shortcut_send_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.liora"
+            android:targetClass="app.liora.MainActivity">
+            <extra android:name="liora_action" android:value="send" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="receive"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_receive"
+        android:shortcutLongLabel="@string/shortcut_receive_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.liora"
+            android:targetClass="app.liora.MainActivity">
+            <extra android:name="liora_action" android:value="receive" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="radar"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_radar"
+        android:shortcutLongLabel="@string/shortcut_radar_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.liora"
+            android:targetClass="app.liora.MainActivity">
+            <extra android:name="liora_action" android:value="radar" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="trusted"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_trusted"
+        android:shortcutLongLabel="@string/shortcut_trusted_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.liora"
+            android:targetClass="app.liora.MainActivity">
+            <extra android:name="liora_action" android:value="trusted" />
+        </intent>
+    </shortcut>
+</shortcuts>

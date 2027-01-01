@@ -8,9 +8,13 @@ import 'engine/app_update_controller.dart';
 import 'engine/engine_controller.dart';
 import 'engine/engine_scope.dart';
 import 'l10n/gen/app_localizations.dart';
+import 'platform/launch_action.dart';
 import 'platform/shared_inbox.dart';
 import 'screens/home_screen.dart';
+import 'screens/radar_screen.dart';
+import 'screens/receive_screen.dart';
 import 'screens/send_screen.dart';
+import 'screens/trusted_screen.dart';
 import 'theme/liora_theme.dart';
 import 'theme/liora_tokens.g.dart';
 
@@ -171,7 +175,10 @@ class _ShareGateState extends State<_ShareGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pullShared());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pullShared();
+      _pullLaunchAction();
+    });
   }
 
   @override
@@ -195,7 +202,30 @@ class _ShareGateState extends State<_ShareGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _pullShared();
+    if (state == AppLifecycleState.resumed) {
+      _pullShared();
+      _pullLaunchAction();
+    }
+  }
+
+  /// Consume a one-shot shortcut / Quick Settings deep-link action and open the
+  /// matching screen. Fail-safe by design: a missing, malformed, or unknown
+  /// action leaves the app on its normal screen (never throws). The native side
+  /// clears the action on read, so this can't double-push for one launch.
+  Future<void> _pullLaunchAction() async {
+    final action = await LaunchAction.consume();
+    if (!mounted || action == null || action.isEmpty) return;
+    final Widget? screen = switch (action) {
+      'send' => const SendScreen(),
+      'receive' => const ReceiveScreen(),
+      'radar' => const RadarScreen(),
+      'trusted' => const TrustedScreen(),
+      _ => null,
+    };
+    if (screen == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => screen),
+    );
   }
 
   Future<void> _pullShared() async {

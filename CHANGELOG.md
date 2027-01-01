@@ -2,6 +2,38 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.4.0] - 2027-01-01
+
+### What's new
+
+- **Android app shortcuts (long-press the Liora icon):** quick deep-links to
+  **Send files**, **Receive files**, **LAN Radar**, and **Trusted devices** —
+  each opens Liora straight to that screen.
+- **Android Quick Settings tile:** a "Liora" tile in the shade opens the app, so
+  it is one tap away (handy while a transfer is running) without hunting for the
+  icon.
+
+### Security
+
+- Both are **additive and fail-safe**. A normal launch is completely untouched:
+  the deep-link action is only ever set by a shortcut/tile and is consumed once;
+  a missing, malformed, or unknown action simply opens the app normally. The
+  tile is bound only to the system (`BIND_QUICK_SETTINGS_TILE`). Nothing new is
+  transmitted and no new runtime permission is required.
+
+### Notes
+
+- Android versionName 1.4.0 / versionCode 15; desktop 1.4.0. Desktop and Linux
+  artifacts are functionally unchanged from 1.3.0 (this increment is Android).
+- **Please test on-device:** shortcut/tile deep-link behavior needs a real phone
+  + launcher to verify end-to-end and cannot be exercised from a build machine.
+  If a shortcut or the tile misbehaves, report it and it will be fixed.
+- **Deferred (with reasons):** the safe "send-prompt queue." Reliable
+  device-targeted scheduling is constrained by the privacy-preserving rotating
+  discovery IDs (peers can't be matched to a specific trusted device without
+  undoing that anti-tracking property); a safe prompt-based design is proposed
+  separately.
+
 ## [1.3.0] - 2027-01-01
 
 The first increment of the automation phase (desktop).

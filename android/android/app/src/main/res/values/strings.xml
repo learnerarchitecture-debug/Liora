@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Static app shortcut labels (referenced from res/xml/shortcuts.xml). -->
+    <string name="shortcut_send">Send files</string>
+    <string name="shortcut_send_long">Send files to a nearby device</string>
+    <string name="shortcut_receive">Receive files</string>
+    <string name="shortcut_receive_long">Open the receiver and review what arrives</string>
+    <string name="shortcut_radar">LAN Radar</string>
+    <string name="shortcut_radar_long">See which devices are reachable nearby</string>
+    <string name="shortcut_trusted">Trusted devices</string>
+    <string name="shortcut_trusted_long">Manage devices that can reconnect without a code</string>
+</resources>

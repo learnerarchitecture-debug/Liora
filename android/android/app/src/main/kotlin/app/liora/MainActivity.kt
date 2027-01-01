@@ -88,6 +88,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         acquireMulticastLock()
         collectSharedIntent(intent)
+        collectLaunchAction(intent)
         // The sender selection lives only in memory, so anything left in the
         // outbox at process start is orphaned (possibly tens of GB after a
         // large send). Sweep it once on the cache executor before any new
@@ -121,6 +122,20 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         collectSharedIntent(intent)
+        collectLaunchAction(intent)
+    }
+
+    /**
+     * Remember a shortcut / tile deep-link action (`liora_action` extra) so the
+     * Flutter side can consume it once and open the matching screen. Only known
+     * actions are stored; anything else is ignored, so a malformed intent simply
+     * opens the app normally.
+     */
+    private fun collectLaunchAction(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_LIORA_ACTION) ?: return
+        if (action in KNOWN_LIORA_ACTIONS) {
+            pendingLaunchAction = action
+        }
     }
 
     /** Remember content URIs from an incoming share intent (deduplicated). */
@@ -330,6 +345,13 @@ class MainActivity : FlutterActivity() {
                     "requestAllFilesAccess" -> {
                         runOnUiThread { result.success(requestAllFilesAccess()) }
                     }
+                    // Return the pending shortcut/tile deep-link action once,
+                    // then clear it. Null when nothing is pending (normal launch).
+                    "consumeLaunchAction" -> {
+                        val action = pendingLaunchAction
+                        pendingLaunchAction = null
+                        result.success(action)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -400,7 +422,7 @@ class MainActivity : FlutterActivity() {
     private fun getVersionInfo(): Map<String, Any> {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            val versionName = info.versionName ?: "1.3.0"
+            val versionName = info.versionName ?: "1.4.0"
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
             } else {
@@ -409,7 +431,7 @@ class MainActivity : FlutterActivity() {
             }
             mapOf("versionName" to versionName, "versionCode" to versionCode.toInt())
         } catch (_: Throwable) {
-            mapOf("versionName" to "1.3.0", "versionCode" to 14)
+            mapOf("versionName" to "1.4.0", "versionCode" to 15)
         }
     }
 
@@ -1132,5 +1154,15 @@ class MainActivity : FlutterActivity() {
         /** Activity-result code for the multi-folder SAF picker. */
         private const val REQ_PICK_MULTI_DIR = 4108
         private val outboxSwept = AtomicBoolean(false)
+
+        /** Intent extra carrying a shortcut / tile deep-link action. */
+        const val EXTRA_LIORA_ACTION = "liora_action"
+
+        /** Deep-link actions the Flutter side understands; others are ignored. */
+        val KNOWN_LIORA_ACTIONS = setOf("send", "receive", "radar", "trusted")
+
+        /** Pending deep-link action, consumed once by Flutter then cleared. */
+        @JvmStatic
+        var pendingLaunchAction: String? = null
     }
 }

@@ -60,6 +60,17 @@
             android:name=".TransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- Quick Settings tile: opens Liora. Bound only to the system. -->
+        <service
+            android:name=".LioraTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Liora"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <!-- Exposes only cacheDir/updates/* to Android's package installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -98,6 +109,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- Static app shortcuts (long-press the icon): deep-link into the
+                 send / receive / radar / trusted screens. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
         <!-- Required by the Flutter engine for text processing (kept from template). -->
         <meta-data
