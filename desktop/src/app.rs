@@ -285,15 +285,22 @@ impl LioraApp {
             let auto_open = self.prefs.auto_open_folder
                 && new_phase == "completed"
                 && snap.local_role == "receiver";
+            let run_command = !self.prefs.post_transfer_command.trim().is_empty()
+                && new_phase == "completed";
             self.last_phase = new_phase;
-            if auto_open {
+            if auto_open || run_command {
                 let root = if snap.download_root.trim().is_empty() {
                     self.engine.download_root.clone()
                 } else {
                     PathBuf::from(&snap.download_root)
                 };
-                let _ = std::fs::create_dir_all(&root);
-                engine::open_in_file_manager(&root, false);
+                if auto_open {
+                    let _ = std::fs::create_dir_all(&root);
+                    engine::open_in_file_manager(&root, false);
+                }
+                if run_command {
+                    self.run_post_transfer_command(&root);
+                }
             }
         }
 
@@ -694,6 +701,34 @@ impl LioraApp {
         })) {
             self.toast(ToastKind::Success, msg);
             self.last_poll = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    /// Run the user's opt-in post-transfer command once a transfer completes.
+    /// It goes through the system shell on this PC and never blocks the UI
+    /// (detached spawn); `LIORA_DOWNLOAD_ROOT` is exposed in its environment.
+    /// Only commands the user trusts should be set — this is their own machine.
+    fn run_post_transfer_command(&mut self, root: &std::path::Path) {
+        let command = self.prefs.post_transfer_command.trim();
+        if command.is_empty() {
+            return;
+        }
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", command]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", command]);
+            c
+        };
+        cmd.env("LIORA_DOWNLOAD_ROOT", root.display().to_string());
+        match cmd.spawn() {
+            Ok(_) => self.toast(ToastKind::Success, "Post-transfer command started."),
+            Err(e) => self.toast(
+                ToastKind::Error,
+                format!("Couldn't start the post-transfer command: {e}"),
+            ),
         }
     }
 

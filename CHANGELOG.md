@@ -2,6 +2,37 @@
 
 All notable changes to Liora are documented here. Versions follow SemVer.
 
+## [1.3.0] - 2027-01-01
+
+The first increment of the automation phase (desktop).
+
+### What's new
+
+- **Post-transfer command (desktop, opt-in):** Settings → Behaviour has a new
+  "Run a command after each transfer" field. When set, Liora runs it through the
+  system shell once each time a transfer completes (send or receive), with
+  `LIORA_DOWNLOAD_ROOT` available in the command's environment. It complements
+  the existing "Open the download folder when a receive completes" option.
+
+### Security
+
+- The post-transfer command is strictly **opt-in** (empty means it never runs),
+  runs on your own PC under your own account, and is clearly labeled ("only add
+  commands you trust"). It is stored locally in `ui_prefs.json` and never sent
+  anywhere. It is a detached, non-blocking spawn, so it can never freeze the UI.
+
+### Notes
+
+- Android versionName 1.3.0 / versionCode 14; desktop 1.3.0. Android and Linux
+  artifacts are functionally unchanged from 1.2.0 (this increment is desktop).
+- **Deferred to a later release (with reasons):** Android Quick Settings tile /
+  shortcuts and scheduled/queued sending. The Android surface needs on-device
+  verification that isn't possible from a build machine, and scheduled/queued
+  sending is constrained by the privacy-preserving rotating discovery IDs —
+  peers deliberately can't be matched to a specific trusted device without
+  undoing that anti-tracking property. A safe plan for both is proposed
+  separately.
+
 ## [1.2.0] - 2027-01-01
 
 ### What's new

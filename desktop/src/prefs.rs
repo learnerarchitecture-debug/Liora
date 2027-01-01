@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 pub struct UiPrefs {
     /// Open the download folder when a receive completes (off by default).
     pub auto_open_folder: bool,
+    /// Opt-in command run through the system shell once each time a transfer
+    /// completes (empty = never run). `LIORA_DOWNLOAD_ROOT` is set in the
+    /// command's environment. Off by default; only commands the user trusts.
+    pub post_transfer_command: String,
     /// Start Liora when the user signs in (off by default).
     pub launch_at_login: bool,
     /// Appearance theme: `"system"` (default), `"light"`, or `"dark"`.
@@ -186,6 +190,7 @@ mod tests {
         assert_eq!(prefs.theme_mode, "");
         assert_eq!(prefs.theme(), ThemeMode::System);
         assert_eq!(prefs.language, "");
+        assert_eq!(prefs.post_transfer_command, "");
     }
 
     #[test]
@@ -193,6 +198,7 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let prefs = UiPrefs {
             auto_open_folder: true,
+            post_transfer_command: "notify-send done".into(),
             launch_at_login: true,
             theme_mode: "light".into(),
             reduced_motion: true,
@@ -201,6 +207,7 @@ mod tests {
         prefs.save(&dir);
         let loaded = UiPrefs::load(&dir);
         assert!(loaded.auto_open_folder);
+        assert_eq!(loaded.post_transfer_command, "notify-send done");
         assert!(loaded.launch_at_login);
         assert!(loaded.reduced_motion);
         assert_eq!(loaded.theme_mode, "light");

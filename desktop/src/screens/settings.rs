@@ -340,6 +340,33 @@ pub fn ui(app: &mut LioraApp, ui: &mut Ui) {
                     app.prefs.auto_open_folder = auto_open;
                     app.save_prefs();
                 }
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("Run a command after each transfer")
+                        .font(strong(13.0))
+                        .color(TEXT),
+                );
+                let mut command = app.prefs.post_transfer_command.clone();
+                let edited = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut command)
+                            .hint_text("e.g. your backup script — LIORA_DOWNLOAD_ROOT is set for it")
+                            .font(mono(12.0)),
+                    )
+                    .lost_focus();
+                if edited && command != app.prefs.post_transfer_command {
+                    app.prefs.post_transfer_command = command.clone();
+                    app.save_prefs();
+                }
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(
+                        "Off by default. Runs through the system shell on this PC once each time a \
+                         transfer completes. Only add commands you trust.",
+                    )
+                    .font(body(11.5))
+                    .color(TEXT_DIM),
+                );
                 ui.add_space(4.0);
                 let mut launch = app.prefs.launch_at_login;
                 if ui
